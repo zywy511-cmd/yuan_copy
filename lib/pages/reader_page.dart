@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/copy_api.dart';
@@ -7,7 +8,13 @@ import '../theme/copy_theme.dart';
 import '../utils/history.dart';
 import '../widgets/comments_sheet.dart';
 
-/// 阅读器：纵向长图 + 点按切换工具栏 + 上下章切换。
+/// 阅读器：纵向长图、点按切换工具栏、章节连续阅读（滚到末尾自动接下一话）。
+///
+/// 预加载策略（和 kira 的阅读体验对齐）：
+/// * 一话加载完成后先「预热」前 10 张：前 4 张并发下载，剩下的排队接着下（并发上限 4）；
+/// * 滚动时把已渲染到的下标往后推 10 张继续预热，保证手指到哪都有缓存；
+/// * 预热走磁盘缓存（`DefaultCacheManager`），和 [CachedNetworkImage] 用同一份缓存，
+///   命中时几乎立刻出图，又不会把十几张长图全塞进内存。
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -26,35 +33,88 @@ class ReaderPage extends StatefulWidget {
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
+/// 一页：图片地址 + 它属于第几话（用于标题跟着阅读位置变）。
+class _Page {
+  const _Page(this.url, this.chapterIndex);
+  final String url;
+  final int chapterIndex;
+}
+
+class _LoadedChapter {
+  const _LoadedChapter({
+    required this.detail,
+    required this.uuid,
+    required this.name,
+  });
+  final ChapterDetail detail;
+  final String uuid;
+  final String name;
+}
+
 class _ReaderPageState extends State<ReaderPage> {
   final _api = CopyApi.instance;
   final _scroll = ScrollController();
+  final _warmer = _Prewarmer(concurrent: 4);
+
+  static const _warmBatch = 10;
+  static const _warmLead = 4;
+
+  final List<_LoadedChapter> _chapters = [];
+  final List<_Page> _pages = [];
 
   late String _uuid = widget.chapterUuid;
   late String _name = widget.chapterName;
-  ChapterDetail? _detail;
   bool _loading = true;
   Object? _error;
   bool _chromeVisible = true;
+  bool _appending = false;
+  bool _appendFailed = false;
+  int _warmCursor = 0; // 已预热到的下标（游标）
+  String? _shownChapterUuid;
+
+  ChapterDetail? get _current =>
+      _chapters.isEmpty ? null : _chapters.last.detail;
 
   @override
   void initState() {
     super.initState();
-    _load(_uuid);
+    _open(_uuid);
   }
 
-  Future<void> _load(String uuid) async {
+  @override
+  void dispose() {
+    _warmer.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 打开一话（重置列表），用于首次进入与「上一章」。
+  Future<void> _open(String uuid) async {
     setState(() {
       _loading = true;
       _error = null;
+      _appendFailed = false;
       _uuid = uuid;
+      _chapters.clear();
+      _pages.clear();
+      _warmCursor = 0;
+      _shownChapterUuid = null;
     });
+    _warmer.reset();
     try {
       final detail = await _api.chapter(widget.pathWord, uuid);
       if (!mounted) return;
+      _chapters.add(
+        _LoadedChapter(
+          detail: detail,
+          uuid: detail.uuid.isNotEmpty ? detail.uuid : uuid,
+          name: detail.name.isNotEmpty ? detail.name : widget.chapterName,
+        ),
+      );
+      _rebuildPages();
       setState(() {
-        _detail = detail;
-        _name = detail.name.isNotEmpty ? detail.name : _name;
+        _name = _chapters.last.name;
+        _shownChapterUuid = _chapters.last.uuid;
         _loading = false;
       });
       HistoryStore.updateChapter(
@@ -62,7 +122,9 @@ class _ReaderPageState extends State<ReaderPage> {
         comicName: widget.comicName,
         chapterName: _name,
       );
+      _prewarmFrom(0);
       if (_scroll.hasClients) _scroll.jumpTo(0);
+      _maybeAppendNext();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -72,15 +134,100 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
+  void _rebuildPages() {
+    _pages.clear();
+    for (var c = 0; c < _chapters.length; c++) {
+      for (final url in _chapters[c].detail.contents) {
+        _pages.add(_Page(url, c));
+      }
+    }
+  }
+
+  /// 从 [from] 起预热一批（最多 10 张），只往后推进，不回退。
+  void _prewarmFrom(int from) {
+    final start = from < _warmCursor ? _warmCursor : from;
+    final end = (start + _warmBatch) > _pages.length
+        ? _pages.length
+        : start + _warmBatch;
+    if (end <= start) return;
+    _warmer.addAll([for (var i = start; i < end; i++) _pages[i].url]);
+    _warmCursor = end;
+  }
+
+  /// 读得越往下，预热窗口也往后走。
+  void _onItemBuilt(int index) {
+    if (index >= _warmCursor - _warmLead) _prewarmFrom(index);
+
+    if (index < _pages.length) {
+      final ch = _chapters[_pages[index].chapterIndex];
+      // itemBuilder 在 build 期间被调用，这里不能直接 setState，推到下一帧
+      if (_shownChapterUuid != ch.uuid) {
+        _shownChapterUuid = ch.uuid;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _name = ch.name);
+          HistoryStore.updateChapter(
+            pathWord: widget.pathWord,
+            comicName: widget.comicName,
+            chapterName: ch.name,
+          );
+        });
+      }
+    }
+
+    // 快到底就把下一话接上，不用再点按钮
+    if (index >= _pages.length - 3) _maybeAppendNext();
+  }
+
+  Future<void> _maybeAppendNext() async {
+    if (_appending) return;
+    final next = _current?.next;
+    if (next == null || next.isEmpty) return;
+    _appending = true;
+    try {
+      final detail = await _api.chapter(widget.pathWord, next);
+      if (!mounted) return;
+      _chapters.add(
+        _LoadedChapter(
+          detail: detail,
+          uuid: detail.uuid.isNotEmpty ? detail.uuid : next,
+          name: detail.name.isNotEmpty ? detail.name : '',
+        ),
+      );
+      _rebuildPages();
+      setState(() {
+        _appendFailed = false;
+        _uuid = _chapters.last.uuid;
+      });
+      _prewarmFrom(_pages.length - detail.contents.length);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _appendFailed = true);
+      _showAppendError(e);
+    } finally {
+      _appending = false;
+    }
+  }
+
+  void _showAppendError(Object e) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('下一話加載失敗：$e'),
+        action: SnackBarAction(
+          label: '重試',
+          onPressed: () {
+            if (!mounted) return;
+            setState(() => _appendFailed = false);
+            _maybeAppendNext();
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final images = _detail?.contents ?? const <String>[];
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -92,40 +239,87 @@ class _ReaderPageState extends State<ReaderPage> {
                     child: CircularProgressIndicator(color: Colors.white),
                   )
                 : _error != null
-                    ? _buildError()
-                    : ListView.builder(
-                        controller: _scroll,
-                        padding: EdgeInsets.zero,
-                        itemCount: images.length,
-                        itemBuilder: (_, i) => CachedNetworkImage(
-                          imageUrl: images[i],
-                          fit: BoxFit.fitWidth,
-                          width: double.infinity,
-                          fadeInDuration: const Duration(milliseconds: 160),
-                          placeholder: (_, _) => const SizedBox(
-                            height: 300,
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                color: Colors.white24,
-                                strokeWidth: 2,
-                              ),
-                            ),
-                          ),
-                          errorWidget: (_, _, _) => const SizedBox(
-                            height: 120,
-                            child: Center(
-                              child: Icon(
-                                Icons.broken_image_outlined,
-                                color: Colors.white24,
-                              ),
+                ? _buildError()
+                : ListView.builder(
+                    controller: _scroll,
+                    padding: EdgeInsets.zero,
+                    // 末尾多一格：画「正在接下一话」或「已是最后一話」
+                    itemCount: _pages.length + 1,
+                    itemBuilder: (_, i) {
+                      if (i >= _pages.length) return _buildTail();
+                      _onItemBuilt(i);
+                      return CachedNetworkImage(
+                        imageUrl: _pages[i].url,
+                        fit: BoxFit.fitWidth,
+                        width: double.infinity,
+                        fadeInDuration: const Duration(milliseconds: 120),
+                        placeholder: (_, _) => const SizedBox(
+                          height: 300,
+                          child: Center(
+                            child: CircularProgressIndicator(
+                              color: Colors.white24,
+                              strokeWidth: 2,
                             ),
                           ),
                         ),
-                      ),
+                        errorWidget: (_, _, _) => SizedBox(
+                          height: 120,
+                          child: Center(
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              color: Colors.white24,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
           if (_chromeVisible) _buildTopBar(),
           if (_chromeVisible) _buildBottomBar(),
         ],
+      ),
+    );
+  }
+
+  /// 列表末尾：接下一话的转圈，或「已是最后一話」。
+  Widget _buildTail() {
+    if (_current?.next == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Center(
+          child: Text(
+            '已經是最後一話了',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.45),
+              fontSize: 12,
+            ),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Center(
+        child: _appendFailed
+            ? TextButton(
+                onPressed: () {
+                  setState(() => _appendFailed = false);
+                  _maybeAppendNext();
+                },
+                child: const Text(
+                  '加載失敗，點此重試下一話',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              )
+            : const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  color: Colors.white24,
+                  strokeWidth: 2,
+                ),
+              ),
       ),
     );
   }
@@ -144,7 +338,7 @@ class _ReaderPageState extends State<ReaderPage> {
           ),
           const SizedBox(height: 12),
           OutlinedButton(
-            onPressed: () => _load(_uuid),
+            onPressed: () => _open(_uuid),
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.white,
               side: const BorderSide(color: Colors.white38),
@@ -216,7 +410,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _buildBottomBar() {
-    final detail = _detail;
+    final detail = _current;
     final hasPrev = detail?.prev != null;
     final hasNext = detail?.next != null;
     return Positioned(
@@ -241,9 +435,7 @@ class _ReaderPageState extends State<ReaderPage> {
           children: [
             Expanded(
               child: TextButton(
-                onPressed: hasPrev
-                    ? () => _load(detail!.prev!)
-                    : null,
+                onPressed: hasPrev ? () => _open(detail!.prev!) : null,
                 child: Text(
                   '上一章',
                   style: TextStyle(
@@ -256,7 +448,7 @@ class _ReaderPageState extends State<ReaderPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _detail?.index != null ? '第 ${_detail!.index + 1} 話' : '',
+                  _current?.index != null ? '第 ${_current!.index + 1} 話' : '',
                   style: const TextStyle(color: Colors.white70, fontSize: 11),
                 ),
                 InkWell(
@@ -291,8 +483,18 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
             Expanded(
               child: TextButton(
-                onPressed: hasNext
-                    ? () => _load(detail!.next!)
+                // 下一章：把下一话直接接在当前内容后面，不跳页
+                onPressed: hasNext && !_appending
+                    ? () {
+                        _maybeAppendNext();
+                        if (_scroll.hasClients) {
+                          _scroll.animateTo(
+                            _scroll.position.maxScrollExtent,
+                            duration: const Duration(milliseconds: 400),
+                            curve: Curves.easeOut,
+                          );
+                        }
+                      }
                     : null,
                 child: Text(
                   '下一章',
@@ -306,5 +508,58 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
+  }
+}
+
+/// 图片预热器：把长图先落进磁盘缓存，滚到时直接命中。
+///
+/// 队列 + 并发 4：一话进来先并发下前 4 张，其余排队，每完成一张自动补下一张；
+/// 首屏最快出图，也不会一口气把整话几百张请求打爆。
+class _Prewarmer {
+  _Prewarmer({this.concurrent = 4});
+
+  final int concurrent;
+  final _queue = <String>[];
+  final _inFlight = <String>{};
+  int _active = 0;
+  bool _disposed = false;
+
+  void reset() {
+    _queue.clear();
+    _inFlight.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _queue.clear();
+  }
+
+  void addAll(List<String> urls) {
+    if (_disposed) return;
+    for (final u in urls) {
+      if (u.isEmpty || _inFlight.contains(u)) continue;
+      _inFlight.add(u);
+      _queue.add(u);
+    }
+    _pump();
+  }
+
+  void _pump() {
+    while (!_disposed && _active < concurrent && _queue.isNotEmpty) {
+      final url = _queue.removeAt(0);
+      _active++;
+      _fetch(url);
+    }
+  }
+
+  Future<void> _fetch(String url) async {
+    try {
+      await DefaultCacheManager().downloadFile(url);
+    } catch (_) {
+      // 失败很正常（部分图会 404），真正渲染时 CachedNetworkImage 会再试
+    } finally {
+      _active--;
+      if (!_disposed) _pump();
+    }
   }
 }
