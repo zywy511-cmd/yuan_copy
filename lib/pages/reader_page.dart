@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
+import '../widgets/comments_sheet.dart';
 
 /// 阅读器：纵向长图 + 点按切换工具栏 + 上下章切换。
 class ReaderPage extends StatefulWidget {
@@ -94,7 +95,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           imageUrl: images[i],
                           fit: BoxFit.fitWidth,
                           width: double.infinity,
-                          fadeInDuration: Duration.zero,
+                          fadeInDuration: const Duration(milliseconds: 160),
                           placeholder: (_, _) => const SizedBox(
                             height: 300,
                             child: Center(
@@ -245,9 +246,42 @@ class _ReaderPageState extends State<ReaderPage> {
                 ),
               ),
             ),
-            Text(
-              _detail?.index != null ? '第 ${_detail!.index + 1} 話' : '',
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _detail?.index != null ? '第 ${_detail!.index + 1} 話' : '',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => showChapterCommentsSheet(
+                    context,
+                    chapterUuid: _uuid,
+                    chapterName: _name,
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          color: Colors.white70,
+                          size: 15,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          '評論',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
             Expanded(
               child: TextButton(

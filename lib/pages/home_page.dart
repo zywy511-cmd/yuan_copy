@@ -173,6 +173,7 @@ class _HomePageState extends State<HomePage> {
           Expanded(
             child: RefreshIndicator(
               color: CopyStyle.brand,
+              backgroundColor: CopyStyle.sectionBg(context),
               onRefresh: _refreshCurrent,
               child: _buildBody(),
             ),

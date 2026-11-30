@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/copy_api.dart';
 import '../theme/copy_theme.dart';
+import '../utils/last_viewed.dart';
 
 /// 我的：线路状态、版本、清除缓存。
 class ProfilePage extends StatefulWidget {
@@ -17,11 +18,35 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _diagnose() async {
     setState(() => _busy = true);
-    await CopyApi.instance.refreshDomains();
+    final lines = await CopyApi.instance.diagnose(
+      pathWord: LastViewed.lastPathWord,
+    );
     if (!mounted) return;
     setState(() => _busy = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('当前线路：${CopyApi.instance.host}')),
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('接口體檢'),
+        content: SizedBox(
+          width: 320,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final l in lines)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(l, style: const TextStyle(fontSize: 11)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('關閉'),
+          ),
+        ],
+      ),
     );
   }
 

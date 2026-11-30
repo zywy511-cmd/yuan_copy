@@ -310,3 +310,37 @@ class ChapterDetail {
     );
   }
 }
+
+/// 一条评论（章节吐槽 `/api/v3/roasts` 与漫画评论 `/api/v3/comments` 共用）。
+class CopyComment {
+  const CopyComment({
+    required this.id,
+    required this.userName,
+    this.avatar = '',
+    this.content = '',
+    this.createdAt = '',
+    this.replyCount = 0,
+    this.parentUserName,
+    this.parentContent,
+  });
+
+  final int id;
+  final String userName;
+  final String avatar;
+  final String content;
+  final String createdAt;
+  final int replyCount;
+  final String? parentUserName;
+  final String? parentContent;
+
+  factory CopyComment.fromJson(Map<String, dynamic> json) => CopyComment(
+    id: _asInt(json['id']),
+    userName: json['user_name']?.toString() ?? '匿名',
+    avatar: json['user_avatar']?.toString() ?? '',
+    content: json['comment']?.toString() ?? '',
+    createdAt: json['create_at']?.toString() ?? '',
+    replyCount: _asInt(json['count']),
+    parentUserName: json['parent_user_name']?.toString(),
+    parentContent: json['parent_content']?.toString(),
+  );
+}

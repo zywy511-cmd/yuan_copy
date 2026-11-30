@@ -1,6 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter/services.dart';
+
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
 
@@ -27,9 +29,10 @@ class CopyCover extends StatelessWidget {
         fit: fit,
         width: double.infinity,
         height: double.infinity,
-        fadeInDuration: Duration.zero,
-        fadeOutDuration: Duration.zero,
+        fadeInDuration: const Duration(milliseconds: 220),
+        fadeOutDuration: const Duration(milliseconds: 120),
         placeholder: (_, _) => ColoredBox(color: bg),
+        fadeInCurve: Curves.easeOut,
         errorWidget: (_, _, _) => ColoredBox(
           color: bg,
           child: Icon(
@@ -71,7 +74,10 @@ class CopyComicTile extends StatelessWidget {
     final author = comic.authors.isNotEmpty ? comic.authors.first.name : '';
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

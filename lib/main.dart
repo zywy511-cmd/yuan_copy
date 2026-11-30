@@ -33,6 +33,7 @@ class _CopyMangaAppState extends State<CopyMangaApp> {
       theme: buildCopyTheme(Brightness.light),
       darkTheme: buildCopyTheme(Brightness.dark),
       themeMode: ThemeMode.system,
+      scrollBehavior: const CopyScrollBehavior(),
       home: const RootPage(),
     );
   }

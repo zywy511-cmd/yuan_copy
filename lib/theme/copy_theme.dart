@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 官方「拷貝漫畫」App 的视觉基准。
@@ -46,6 +47,22 @@ class CopyStyle {
       _dark(c) ? const Color(0xFF232323) : const Color(0xFFEDEFF1);
 }
 
+/// 全局滚动行为：iOS 上要跟手、有回弹，不能像网页一样硬切。
+class CopyScrollBehavior extends MaterialScrollBehavior {
+  const CopyScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child; // iOS 风格：不要安卓那道蓝色水波纹发光
+}
+
 /// 全局主题：以品牌蓝为种子色，浅色为主，暗色跟随系统。
 ThemeData buildCopyTheme(Brightness brightness) {
   final scheme = ColorScheme.fromSeed(
@@ -56,10 +73,19 @@ ThemeData buildCopyTheme(Brightness brightness) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    // 页面切换用 iOS 的横向推入 + 返回手势，别再要安卓那种淡入淡出
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.android: ZoomPageTransitionsBuilder(),
+      },
+    ),
+    visualDensity: VisualDensity.standard,
+    splashFactory: InkSparkle.splashFactory,
     scaffoldBackgroundColor: brightness == Brightness.dark
         ? const Color(0xFF0F0F0F)
         : const Color(0xFFF2F3F5),
-    splashFactory: InkSparkle.splashFactory,
     appBarTheme: const AppBarTheme(
       backgroundColor: CopyStyle.brand,
       foregroundColor: Colors.white,

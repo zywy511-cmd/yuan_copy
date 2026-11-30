@@ -91,6 +91,7 @@ class CopyApi {
     String path, {
     Map<String, dynamic>? params,
     bool Function(Map<String, dynamic> results)? prefer,
+    Map<String, String>? headers,
   }) async {
     final hosts = <String>[_host, ..._pool.where((h) => h != _host)];
     final completer = Completer<Map<String, dynamic>>();
@@ -107,7 +108,7 @@ class CopyApi {
     }
 
     void launch(String host) {
-      _request(host, path, params).then((results) {
+      _request(host, path, params, headers).then((results) {
         finished++;
         final ok = prefer == null || prefer(results);
         if (ok) {
@@ -153,11 +154,12 @@ class CopyApi {
     String host,
     String path,
     Map<String, dynamic>? params,
+    Map<String, String>? extraHeaders,
   ) async {
     final resp = await _dio.get(
       'https://$host$path',
       queryParameters: params,
-      options: Options(headers: _headers),
+      options: Options(headers: {..._headers, ...?extraHeaders}),
     );
     final data = _decode(resp.data);
     if (data is! Map) {
@@ -237,6 +239,57 @@ class CopyApi {
     } catch (_) {
       // 静默
     }
+  }
+
+  // ── 体检 ────────────────────────────────────────────────────────
+
+  /// 逐条线路探测首页 / 推荐 / 详情三个端点，返回可直接展示的文本行，
+  /// 用来在真机上定位「到底哪条线路、哪个接口有问题」。
+  Future<List<String>> diagnose({String pathWord = ''}) async {
+    final lines = <String>[];
+    final probes = <String, String>{
+      '首頁': '/api/v3/h5/homeIndex2?platform=3',
+      '推薦': '/api/v3/recs?pos=3200102&limit=3&offset=0&platform=3',
+      if (pathWord.isNotEmpty)
+        '詳情': '/api/v3/comic2/$pathWord?platform=3',
+      if (pathWord.isNotEmpty)
+        '章節':
+            '/api/v3/comic/$pathWord/group/default/chapters?limit=20&offset=0',
+    };
+    for (final host in _pool) {
+      for (final entry in probes.entries) {
+        final sw = Stopwatch()..start();
+        String verdict;
+        try {
+          final resp = await _dio
+              .get(
+                'https://$host${entry.value}',
+                options: Options(headers: _headers),
+              )
+              .timeout(const Duration(seconds: 8));
+          sw.stop();
+          final data = _decode(resp.data);
+          if (data is! Map) {
+            verdict = 'HTTP ${resp.statusCode} 非 JSON';
+          } else {
+            final results = data['results'];
+            final size = results is Map
+                ? results.values
+                    .whereType<List>()
+                    .fold<int>(0, (a, v) => a + v.length)
+                : 0;
+            verdict = results == null
+                ? '空殼（code ${data['code']}）'
+                : 'OK 陣列$size';
+          }
+        } catch (e) {
+          sw.stop();
+          verdict = '失敗 ${e.runtimeType}';
+        }
+        lines.add('$host · ${entry.key} · ${sw.elapsedMilliseconds}ms · $verdict');
+      }
+    }
+    return lines;
   }
 
   // ── 业务接口（与 kira 的 MangaApi 一一对应） ─────────────────────
@@ -405,6 +458,64 @@ class CopyApi {
         .whereType<Map>()
         .map((e) => ComicTheme.fromJson(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  /// 评论接口用的浏览器风味请求头，官方 App 走同一套。
+  static const _commentHeaders = <String, String>{
+    'accept': 'application/json, text/plain, */*',
+    'origin': 'https://copy3000.com',
+    'referer': 'https://copy3000.com/',
+    'sec-fetch-site': 'same-site',
+  };
+
+  /// 章节评论（吐槽）
+  Future<({List<CopyComment> list, int total})> chapterComments(
+    String chapterUuid, {
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final data = await _get(
+      '/api/v3/roasts',
+      params: {
+        'chapter_id': chapterUuid,
+        'limit': limit,
+        'offset': offset,
+        '_update': true,
+      },
+      headers: _commentHeaders,
+    );
+    return _commentList(data);
+  }
+
+  /// 漫画评论
+  Future<({List<CopyComment> list, int total})> comicComments(
+    String comicUuid, {
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final data = await _get(
+      '/api/v3/comments',
+      params: {
+        'comic_id': comicUuid,
+        'reply_id': '',
+        'limit': limit,
+        'offset': offset,
+        'platform': 3,
+      },
+      headers: _commentHeaders,
+    );
+    return _commentList(data);
+  }
+
+  ({List<CopyComment> list, int total}) _commentList(Map<String, dynamic> data) {
+    final raw = data['list'];
+    final list = raw is List
+        ? raw
+              .whereType<Map>()
+              .map((e) => CopyComment.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+        : <CopyComment>[];
+    return (list: list, total: _total(data, list.length));
   }
 
   // ── 内容合格判定 ──────────────────────────────────────────────────

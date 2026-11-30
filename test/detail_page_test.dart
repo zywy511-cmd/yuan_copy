@@ -38,6 +38,13 @@ class FakeApi extends CopyApi {
         ],
         total: 2,
       );
+
+  @override
+  Future<({List<CopyComment> list, int total})> comicComments(
+    String comicUuid, {
+    int limit = 20,
+    int offset = 0,
+  }) async => (list: const <CopyComment>[], total: 0);
 }
 
 void main() {

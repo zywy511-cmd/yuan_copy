@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/copy_theme.dart';
@@ -20,9 +21,15 @@ class _RootPageState extends State<RootPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
-      body: IndexedStack(
-        index: _index,
-        children: const [HomePage(), BookshelfPage(), ProfilePage()],
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        child: IndexedStack(
+          key: ValueKey(_index),
+          index: _index,
+          children: const [HomePage(), BookshelfPage(), ProfilePage()],
+        ),
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -54,19 +61,24 @@ class _RootPageState extends State<RootPage> {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _index = index),
+        onTap: () {
+          if (_index == index) return;
+          HapticFeedback.selectionClick();
+          setState(() => _index = index);
+        },
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(selected ? active : inactive, size: 21, color: color),
             const SizedBox(height: 2),
-            Text(
-              label,
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 160),
               style: TextStyle(
-                fontSize: 11,
+                fontSize: selected ? 11.5 : 11,
                 color: color,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
+              child: Text(label),
             ),
           ],
         ),

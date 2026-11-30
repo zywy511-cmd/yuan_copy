@@ -38,5 +38,16 @@ void main() {
     expect(content.contents, isNotEmpty);
     // ignore: avoid_print
     print('正文: ${content.contents.length} 张图, 首图=${content.contents.first}');
+
+    final chapterComments = await api.chapterComments(first.uuid, limit: 5);
+    expect(chapterComments.list, isNotEmpty);
+    // ignore: avoid_print
+    print('章节评论: ${chapterComments.list.length}/${chapterComments.total} 条');
+
+    final comicComments = await api.comicComments(detail.uuid ?? '', limit: 5);
+    expect(comicComments.list, isNotEmpty);
+    // ignore: avoid_print
+    print('漫画评论: ${comicComments.list.length}/${comicComments.total} 条, '
+        '首条=${comicComments.list.first.userName}: ${comicComments.list.first.content}');
   }, timeout: const Timeout(Duration(minutes: 3)));
 }
