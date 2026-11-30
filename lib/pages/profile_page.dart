@@ -50,6 +50,32 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  Future<void> _pickHost() async {
+    final api = CopyApi.instance;
+    final host = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('選擇線路'),
+        children: [
+          for (final h in api.pool)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(h),
+              child: Text(
+                h == api.host ? '$h（當前）' : h,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (host == null || !mounted) return;
+    api.pinHost(host);
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已切換到 $host')),
+    );
+  }
+
   Future<void> _clearCache() async {
     await SharedPreferences.getInstance().then((p) => p.remove('fav_comics_v1'));
     if (!mounted) return;
@@ -117,6 +143,13 @@ class _ProfilePageState extends State<ProfilePage> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : null,
+          ),
+          _tile(
+            context,
+            icon: Icons.dns_outlined,
+            title: '固定線路',
+            subtitle: '目前自動選擇，可手動釘住某一條',
+            onTap: _pickHost,
           ),
           _tile(
             context,

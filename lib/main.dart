@@ -20,9 +20,11 @@ class _CopyMangaAppState extends State<CopyMangaApp> {
   @override
   void initState() {
     super.initState();
-    // 启动后后台刷新线路与接口版本，失败静默，不阻塞首屏。
-    CopyApi.instance.refreshAppVersion();
-    CopyApi.instance.refreshDomains();
+    // 先恢复上次跑通的线路，再后台刷新线路池与版本号；全部失败也静默。
+    CopyApi.instance.restore().then((_) {
+      CopyApi.instance.refreshAppVersion();
+      CopyApi.instance.refreshDomains();
+    });
   }
 
   @override

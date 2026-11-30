@@ -47,6 +47,7 @@ test/api_smoke_test.dart 接口全链路测试
 - 请求头 `User-Agent: COPY/{version}` + `source: copyApp` + `platform: 3` + `webp: 1`，**不需要签名、不需要 token**
 - 信封 `{code,message,results}`；`code != 200` 或 `results` 为空壳（null）都会自动换下一个线路
 - 线路池默认 `api.copy202601.com`，备选 `api.manga2026.xyz` / `api.copy4000.com` / `api.copy2000.online` 等；启动时从 `system/network2` 拉官方线路池、从 `system/appVersion/last` 刷新版本号
+- 线路池来源：APK `libapp.so` 里挖出的官方域名（`api.copy202602.com` / `api.manga2026.xyz` / `mapi.*`）+ 启动时从多家 `system/network2` 合并来的路由，全部持久化到本地，下次启动直接复用上次跑通的线路
 - 已实测端点：`/api/v3/recs`、`/api/v3/ranks`、`/api/v3/comic2/{path_word}`、`/api/v3/comic/{pw}/group/default/chapters`、`/api/v3/comic/{pw}/chapter/{uuid}`、`/api/v3/search/comic`
 
 ## 怎么拿到 IPA
@@ -73,6 +74,17 @@ push 后到仓库 **Actions** 页看 `Build unsigned IPA`，绿了就能在 arti
 - 封面/正文图淡入 160–220ms，不再硬切
 - 详情页加载态改成骨架屏；底部导航切页淡入 + 轻触反馈
 - 我的页新增「接口體檢」：逐线路逐接口打印耗时与返回质量，真机排查直接截图
+
+## 线路这件事的坑（重要）
+
+拷贝漫画的接口分裂成好几套频道：
+
+- `api.copy202601.com` / `api.copy4000.com` / `api.copy2000.online` 这一组，对本频道的漫画会返回 `code=200` 但 `results` 为空（detail 空、章节 0 条），评论接口倒是能用
+- `api.manga2026.xyz` 和它 `network2` 下发的 `mapi.hotmangas*` / `mapi.*.club` 集群才有真实书库（章节 100+/225、评论上千条）
+- 个别节点会临时返回 HTML 拦截页，重试第二次往往就放行
+
+所以客户端现在的策略是：并发竞速 + 按内容质量判定胜出者 + 失败二次重试 + 命中线路持久化，
+避免出现「详情能开、章节 0 条」这种半死不活的状态。真机如果还是不行，去「我的 → 固定線路」手动钉一条能用的。
 
 ## 已知差距（还没做到"完全一样"）
 
