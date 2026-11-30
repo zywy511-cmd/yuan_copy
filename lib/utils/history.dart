@@ -9,6 +9,7 @@ class HistoryItem {
     required this.name,
     this.cover = '',
     this.chapterName = '',
+    this.chapterUuid = '',
     required this.updatedAt,
   });
 
@@ -16,6 +17,7 @@ class HistoryItem {
   final String name;
   final String cover;
   final String chapterName;
+  final String chapterUuid;
   final DateTime updatedAt;
 
   Map<String, dynamic> toJson() => {
@@ -23,6 +25,7 @@ class HistoryItem {
     'name': name,
     'cover': cover,
     'chapter_name': chapterName,
+    'chapter_uuid': chapterUuid,
     'updated_at': updatedAt.toIso8601String(),
   };
 
@@ -31,6 +34,7 @@ class HistoryItem {
     name: json['name']?.toString() ?? '',
     cover: json['cover']?.toString() ?? '',
     chapterName: json['chapter_name']?.toString() ?? '',
+    chapterUuid: json['chapter_uuid']?.toString() ?? '',
     updatedAt:
         DateTime.tryParse(json['updated_at']?.toString() ?? '') ??
         DateTime.now(),
@@ -74,6 +78,7 @@ class HistoryStore {
       name: name,
       cover: cover.isNotEmpty ? cover : (existing?.cover ?? ''),
       chapterName: existing?.chapterName ?? '',
+      chapterUuid: existing?.chapterUuid ?? '',
       updatedAt: DateTime.now(),
     );
     final list = [
@@ -88,6 +93,7 @@ class HistoryStore {
     required String pathWord,
     required String comicName,
     required String chapterName,
+    String chapterUuid = '',
     String cover = '',
   }) async {
     if (pathWord.isEmpty) return;
@@ -98,6 +104,7 @@ class HistoryStore {
       name: comicName.isNotEmpty ? comicName : (existing?.name ?? ''),
       cover: cover.isNotEmpty ? cover : (existing?.cover ?? ''),
       chapterName: chapterName,
+      chapterUuid: chapterUuid.isNotEmpty ? chapterUuid : (existing?.chapterUuid ?? ''),
       updatedAt: DateTime.now(),
     );
     final list = [

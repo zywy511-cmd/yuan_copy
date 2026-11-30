@@ -38,6 +38,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   Object? _error;
   Object? _chapterError;
   int _commentCount = 0;
+  String _readChapterUuid = ''; // 上次读到的章节，章节列表里高亮
+  String _readChapterName = '';
   bool _ascending = true;
   bool _fav = false;
 
@@ -46,7 +48,20 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     super.initState();
     _comic = widget.initialComic;
     LastViewed.lastPathWord = widget.pathWord;
+    _loadReadState();
     _load();
+  }
+
+  Future<void> _loadReadState() async {
+    final items = await HistoryStore.load();
+    final hit = items
+        .where((e) => e.pathWord == widget.pathWord)
+        .toList();
+    if (hit.isEmpty || !mounted) return;
+    setState(() {
+      _readChapterUuid = hit.first.chapterUuid;
+      _readChapterName = hit.first.chapterName;
+    });
   }
 
   Future<void> _load() async {
@@ -78,6 +93,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final resolved = comic ?? _comic;
     final uuidNow = resolved?.uuid ?? '';
     if (uuidNow.isNotEmpty) {
+      _loadCommentCount(uuidNow);
       final hasUuid = uuidNow;
       Favorites.contains(hasUuid).then((v) {
         if (mounted) setState(() => _fav = v);
@@ -99,45 +115,27 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     });
   }
 
+  /// 拉一次评论总数，只用于「評論 N」按钮上的数字。
+  Future<void> _loadCommentCount(String uuid) async {
+    try {
+      final page = await _api.comicComments(uuid, limit: 1);
+      if (mounted) setState(() => _commentCount = page.total);
+    } catch (_) {
+      // 数量拿不到就不显示，不影响入口
+    }
+  }
+
   void _showComicComments() {
-    final api = _api;
-    final uuid = _comic?.uuid ?? '';
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (ctx) => SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.66,
-        child: Column(
-          children: [
-            const SizedBox(height: 12),
-            Text(
-              '全部評論',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: CopyStyle.titleColor(ctx),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Expanded(
-              child: CopyCommentList(
-                shrinkWrap: true,
-                loader: (limit, offset) =>
-                    api.comicComments(uuid, limit: limit, offset: offset),
-              ),
-            ),
-          ],
-        ),
-      ),
+    final comic = _comic;
+    if (comic == null) return;
+    showComicCommentsSheet(
+      context,
+      comicUuid: comic.uuid ?? '',
+      comicName: comic.name,
     );
   }
 
-  void _openChapter(Chapter chapter) {
+  Future<void> _openChapter(Chapter chapter) async {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReaderPage(
@@ -148,6 +146,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         ),
       ),
     );
+    // 从阅读器回来：刷新「读到哪一话」，章节列表里那一格会加深
+    _loadReadState();
   }
 
   void _readFromStart() {
@@ -268,7 +268,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Widget _buildContent(Comic comic) {
     final width = MediaQuery.of(context).size.width;
-    final comicUuid = comic.uuid ?? '';
     final headerHeight = math.min(width * 0.6, 240.0);
 
     return CustomScrollView(
@@ -417,19 +416,45 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   _ExpandableBrief(text: comic.brief.trim()),
                 ],
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  height: 40,
-                  child: FilledButton(
-                    onPressed: _chapters.isEmpty ? null : _readFromStart,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: CopyStyle.brand,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 40,
+                        child: FilledButton(
+                          onPressed: _chapters.isEmpty ? null : _readFromStart,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: CopyStyle.brand,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                          child: const Text('開始閱讀'),
+                        ),
                       ),
                     ),
-                    child: const Text('開始閱讀'),
-                  ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 40,
+                      child: OutlinedButton.icon(
+                        onPressed: _comic == null ? null : _showComicComments,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: CopyStyle.brand,
+                          side: BorderSide(
+                            color: CopyStyle.brand.withValues(alpha: 0.6),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                        label: Text(
+                          _commentCount > 0 ? '評論 $_commentCount' : '評論',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -471,12 +496,36 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           padding: const EdgeInsets.symmetric(horizontal: CopyStyle.hPad),
           sliver: _chapters.isEmpty
               ? SliverToBoxAdapter(
-                  child: _chapterError == null
-                      ? const CopyEmptyHint(text: '暂无章节')
-                      : CopyErrorHint(
+                  child: _chapterError != null
+                      ? CopyErrorHint(
                           message: '章節加載失敗：$_chapterError',
                           onRetry: _load,
-                        ),
+                        )
+                      : _loading
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28),
+                          child: Column(
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: CopyStyle.subColor(context),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                '章節加載中…',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: CopyStyle.subColor(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const CopyEmptyHint(text: '暂无章节'),
                 )
               : SliverGrid(
                   gridDelegate:
@@ -490,6 +539,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     final source = _ascending
                         ? _chapters[i]
                         : _chapters[_chapters.length - 1 - i];
+                    final read = _readChapterUuid.isNotEmpty &&
+                        (source.uuid == _readChapterUuid ||
+                            source.name == _readChapterName);
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _openChapter(source),
@@ -497,8 +549,16 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         decoration: BoxDecoration(
-                          color: CopyStyle.chipBg(context),
+                          color: read
+                              ? CopyStyle.brand.withValues(alpha: 0.16)
+                              : CopyStyle.chipBg(context),
                           borderRadius: BorderRadius.circular(4),
+                          border: read
+                              ? Border.all(
+                                  color: CopyStyle.brand.withValues(alpha: 0.7),
+                                  width: 1,
+                                )
+                              : null,
                         ),
                         child: Text(
                           source.name,
@@ -506,63 +566,16 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
-                            color: CopyStyle.titleColor(context),
+                            fontWeight: read ? FontWeight.w600 : FontWeight.w400,
+                            color: read
+                                ? CopyStyle.brand
+                                : CopyStyle.titleColor(context),
                           ),
                         ),
                       ),
                     );
                   }, childCount: _chapters.length),
                 ),
-        ),
-        SliverToBoxAdapter(
-          child: Container(
-            color: CopyStyle.sectionBg(context),
-            margin: const EdgeInsets.only(top: CopyStyle.gridGap),
-            child: CopySectionHeader(
-              title: '漫畫評論（${_commentCount > 0 ? _commentCount : '…'}）',
-              trailing: TextButton(
-                onPressed: _showComicComments,
-                child: const Text('全部', style: TextStyle(fontSize: 12)),
-              ),
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Container(
-            color: CopyStyle.sectionBg(context),
-            // 评论必须等详情回来、拿到 comic uuid 之后才能请求：
-            // 之前列表在首帧就拿空 uuid 发了请求，结果首次always失败，得手动点重试才行。
-            child: comicUuid.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: CopyStyle.subColor(context),
-                        ),
-                      ),
-                    ),
-                  )
-                : CopyCommentList(
-                    key: ValueKey('comic-comments-$comicUuid'),
-                    shrinkWrap: true,
-                    emptyText: '還沒有評論',
-                    loader: (limit, offset) async {
-                      final page = await _api.comicComments(
-                        comicUuid,
-                        limit: limit,
-                        offset: offset,
-                      );
-                      if (_commentCount != page.total && mounted) {
-                        setState(() => _commentCount = page.total);
-                      }
-                      return page;
-                    },
-                  ),
-          ),
         ),
         SliverToBoxAdapter(
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),

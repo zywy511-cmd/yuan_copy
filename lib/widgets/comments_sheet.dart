@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
+import '../pages/login_page.dart';
+import '../state/auth.dart';
 import '../theme/copy_theme.dart';
 
 /// 评论列表：懒加载 + 分页 + 空/错状态，章节吐槽和漫画评论共用。
@@ -307,6 +309,7 @@ Future<void> showChapterCommentsSheet(
       borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
     ),
     builder: (ctx) {
+      final listKey = GlobalKey<CopyCommentListState>();
       final height = MediaQuery.of(ctx).size.height * 0.62;
       return SizedBox(
         height: height,
@@ -347,6 +350,7 @@ Future<void> showChapterCommentsSheet(
             Expanded(
               child: SingleChildScrollView(
                 child: CopyCommentList(
+                  key: listKey,
                   shrinkWrap: true,
                   emptyText: '這一話還沒有人評論',
                   loader: (limit, offset) => api.chapterComments(
@@ -357,9 +361,241 @@ Future<void> showChapterCommentsSheet(
                 ),
               ),
             ),
+            _CommentComposer(
+              onSend: (text) => api.postChapterComment(chapterUuid, text),
+              onSent: () => listKey.currentState?.refresh(),
+            ),
           ],
         ),
       );
     },
   );
+}
+
+/// 漫画评论弹层（详情页「評論」入口）：看评论 + 登录后可发表。
+Future<void> showComicCommentsSheet(
+  BuildContext context, {
+  required String comicUuid,
+  String comicName = '',
+}) {
+  final api = CopyApi.instance;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+    ),
+    builder: (ctx) {
+      final listKey = GlobalKey<CopyCommentListState>();
+      return SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.66,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: CopyStyle.dividerColor(ctx),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      comicName.isEmpty ? '漫畫評論' : '$comicName · 評論',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CopyStyle.titleColor(ctx),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).maybePop(),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                child: CopyCommentList(
+                  key: listKey,
+                  shrinkWrap: true,
+                  emptyText: '還沒有人評論，來說兩句吧',
+                  loader: (limit, offset) => api.comicComments(
+                    comicUuid,
+                    limit: limit,
+                    offset: offset,
+                  ),
+                ),
+              ),
+            ),
+            _CommentComposer(
+              onSend: (text) => api.postComicComment(comicUuid, text),
+              onSent: () => listKey.currentState?.refresh(),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 底部输入条：已登录可发，未登录引导去登录。
+class _CommentComposer extends StatefulWidget {
+  const _CommentComposer({required this.onSend, this.onSent});
+
+  final Future<void> Function(String text) onSend;
+  final VoidCallback? onSent;
+
+  @override
+  State<_CommentComposer> createState() => _CommentComposerState();
+}
+
+class _CommentComposerState extends State<_CommentComposer> {
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onSend(text);
+      if (!mounted) return;
+      _ctrl.clear();
+      _focus.unfocus();
+      widget.onSent?.call();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        12,
+        8,
+        12,
+        MediaQuery.of(context).padding.bottom + 8,
+      ),
+      decoration: BoxDecoration(
+        color: CopyStyle.sectionBg(context),
+        border: Border(
+          top: BorderSide(color: CopyStyle.dividerColor(context)),
+        ),
+      ),
+      child: AnimatedBuilder(
+        animation: Auth.instance,
+        builder: (context, _) {
+          if (!Auth.instance.loggedIn) {
+            return Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '登錄後可以發表評論',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.subColor(context),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final ok = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute(builder: (_) => const LoginPage()),
+                    );
+                    if (ok == true && mounted) setState(() {});
+                  },
+                  child: const Text('去登錄', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 200,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: '說兩句…（3–200 字）',
+                    hintStyle: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.subColor(context),
+                    ),
+                    counterText: '',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    filled: true,
+                    fillColor: CopyStyle.chipBg(context),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 34,
+                child: FilledButton(
+                  onPressed: _busy ? null : _send,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: CopyStyle.brand,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                  ),
+                  child: _busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('發送', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

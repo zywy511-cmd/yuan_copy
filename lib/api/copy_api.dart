@@ -925,6 +925,114 @@ class CopyApi {
     return _commentList(data);
   }
 
+  /// 发表漫画评论（需登录，内容 3–200 字）。
+  Future<void> postComicComment(
+    String comicUuid,
+    String content, {
+    int? replyId,
+  }) async {
+    final trimmed = content.trim();
+    final len = trimmed.runes.length;
+    if (len < 3 || len > 200) throw CopyApiException('評論需 3–200 字');
+    if (!loggedIn) throw CopyApiException('請先登錄再發表評論');
+
+    final data = <String, String>{
+      'comic_id': comicUuid,
+      'comment': trimmed,
+      if (replyId != null) 'reply_id': '$replyId',
+    };
+    await _postForm(
+      '/api/v3/member/comment',
+      data,
+      query: {'platform': '3'},
+      extraHeaders: _commentHeaders,
+    );
+    _cache.removeWhere((k, _) => k.contains('/api/v3/comments'));
+  }
+
+  /// 发表章节吐槽（需登录，内容 3–200 字）。
+  Future<void> postChapterComment(String chapterUuid, String content) async {
+    final trimmed = content.trim();
+    final len = trimmed.runes.length;
+    if (len < 3 || len > 200) throw CopyApiException('評論需 3–200 字');
+    if (!loggedIn) throw CopyApiException('請先登錄再發表評論');
+
+    await _postForm(
+      '/api/v3/member/roast',
+      {'chapter_id': chapterUuid, 'roast': trimmed, '_update': 'true'},
+      extraHeaders: _commentHeaders,
+    );
+    _cache.removeWhere((k, _) => k.contains('/api/v3/roasts'));
+  }
+
+  /// POST 表单（带 Token）。
+  ///
+  /// 实测：`member/comment` 与 `member/roast` 只在 copy 那一组集群上存在，
+  /// 数据集群（api.manga2026.xyz 等）会直接 404。所以这里按「当前线路 → copy 集群 → 线路池」
+  /// 依次试，遇到 404/HTML 就换下一个，遇到 401（鉴权问题）立刻停。
+  Future<void> _postForm(
+    String path,
+    Map<String, String> data, {
+    Map<String, String>? query,
+    Map<String, String>? extraHeaders,
+  }) async {
+    final body = data.entries
+        .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final hosts = <String>{
+      _host,
+      // 已知支持发评论的集群
+      'api.copy202601.com',
+      'api.copy202602.com',
+      'api.copy4000.com',
+      ..._pool,
+    }.toList();
+
+    Object? last;
+    for (final host in hosts) {
+      try {
+        final resp = await _dio.post(
+          'https://$host$path',
+          data: body,
+          queryParameters: query,
+          options: Options(
+            headers: {
+              ..._headers,
+              if (loggedIn) 'Authorization': 'Token $token',
+              ...?extraHeaders,
+            },
+            contentType: Headers.formUrlEncodedContentType,
+          ),
+        );
+        final decoded = _decode(resp.data);
+        final code = decoded is Map ? decoded['code'] : null;
+        // 404 页面是 HTML，_decode 会给出 null，当作「这个线路没这个接口」
+        if (decoded is Map && (code == null || code == 200)) return;
+        final message = decoded is Map
+            ? (decoded['detail'] ?? decoded['message'])?.toString()
+            : null;
+        final err = CopyApiException(
+          message ?? '發布失敗（HTTP ${resp.statusCode}）',
+          code: code is int ? code : int.tryParse('$code'),
+        );
+        if (err.code == 401 || err.code == 403) {
+          throw CopyApiException('登錄已失效，請重新登錄', code: err.code);
+        }
+        last = err;
+      } on CopyApiException catch (e) {
+        if (e.code == 401 || e.code == 403) {
+          throw CopyApiException('登錄已失效，請重新登錄', code: e.code);
+        }
+        last = e;
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw last is CopyApiException
+        ? last
+        : CopyApiException('發布失敗：$last');
+  }
+
   ({List<CopyComment> list, int total}) _commentList(Map<String, dynamic> data) {
     final raw = data['list'];
     final list = raw is List

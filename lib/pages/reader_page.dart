@@ -121,6 +121,7 @@ class _ReaderPageState extends State<ReaderPage> {
         pathWord: widget.pathWord,
         comicName: widget.comicName,
         chapterName: _name,
+        chapterUuid: _chapters.last.uuid,
       );
       _prewarmFrom(0);
       if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -170,6 +171,7 @@ class _ReaderPageState extends State<ReaderPage> {
             pathWord: widget.pathWord,
             comicName: widget.comicName,
             chapterName: ch.name,
+            chapterUuid: ch.uuid,
           );
         });
       }
@@ -277,6 +279,7 @@ class _ReaderPageState extends State<ReaderPage> {
           ),
           if (_chromeVisible) _buildTopBar(),
           if (_chromeVisible) _buildBottomBar(),
+          _buildProgressBar(),
         ],
       ),
     );
@@ -320,6 +323,34 @@ class _ReaderPageState extends State<ReaderPage> {
                   strokeWidth: 2,
                 ),
               ),
+      ),
+    );
+  }
+
+  /// 阅读进度条：贴在屏幕最底部，工具栏收起时也能看进度。
+  Widget _buildProgressBar() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _scroll,
+          builder: (context, _) {
+            final p = _readablePosition(_scroll);
+            final max = p?.maxScrollExtent ?? 0;
+            final value = max <= 0 ? 0.0 : (p!.pixels / max).clamp(0.0, 1.0);
+            return Container(
+              height: 3,
+              color: Colors.white.withValues(alpha: 0.12),
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: value,
+                child: Container(color: CopyStyle.brandLight),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -403,6 +434,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
             ),
+            _ProgressLabel(scroll: _scroll),
           ],
         ),
       ),
@@ -561,5 +593,38 @@ class _Prewarmer {
       _active--;
       if (!_disposed) _pump();
     }
+  }
+}
+
+/// 只有在布局完成后才可以读 maxScrollExtent，否则会空指针（首帧就是这种情况）。
+ScrollPosition? _readablePosition(ScrollController c) {
+  if (!c.hasClients) return null;
+  final p = c.position;
+  return p.hasContentDimensions ? p : null;
+}
+
+/// 顶部工具栏右侧的「12%」进度文字。
+class _ProgressLabel extends StatelessWidget {
+  const _ProgressLabel({required this.scroll});
+
+  final ScrollController scroll;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: scroll,
+      builder: (context, _) {
+        final p = _readablePosition(scroll);
+        final max = p?.maxScrollExtent ?? 0;
+        final value = max <= 0 ? 0.0 : (p!.pixels / max).clamp(0.0, 1.0);
+        return Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: Text(
+            '${(value * 100).toStringAsFixed(0)}%',
+            style: const TextStyle(color: Colors.white70, fontSize: 11),
+          ),
+        );
+      },
+    );
   }
 }
