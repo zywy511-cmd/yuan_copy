@@ -136,7 +136,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   }
 
   Future<void> _openChapter(Chapter chapter) async {
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReaderPage(
           pathWord: widget.pathWord,
@@ -147,7 +147,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       ),
     );
     // 从阅读器回来：刷新「读到哪一话」，章节列表里那一格会加深
-    _loadReadState();
+    if (mounted) await _loadReadState();
   }
 
   void _readFromStart() {

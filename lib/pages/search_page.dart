@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
+import '../utils/search_history.dart';
 import '../widgets/copy_widgets.dart';
 import 'comic_detail_page.dart';
 
@@ -24,10 +25,14 @@ class _SearchPageState extends State<SearchPage> {
   bool _loading = false;
   bool _searched = false;
   Object? _error;
+  List<String> _history = const [];
 
   @override
   void initState() {
     super.initState();
+    SearchHistory.load().then((v) {
+      if (mounted) setState(() => _history = v);
+    });
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
       if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
@@ -57,6 +62,11 @@ class _SearchPageState extends State<SearchPage> {
         keyword,
         offset: more ? _results.length : 0,
       );
+      if (!more) {
+        SearchHistory.add(keyword).then((v) {
+          if (mounted) setState(() => _history = v);
+        });
+      }
       if (!mounted) return;
       setState(() {
         if (!more) _results.clear();
@@ -176,22 +186,109 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildHint() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.search,
-            size: 48,
-            color: CopyStyle.subColor(context),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '输入关键词开始搜索',
-            style: TextStyle(fontSize: 13, color: CopyStyle.subColor(context)),
-          ),
-        ],
+    if (_history.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.search, size: 48, color: CopyStyle.subColor(context)),
+            const SizedBox(height: 8),
+            Text(
+              '输入关键词开始搜索',
+              style: TextStyle(fontSize: 13, color: CopyStyle.subColor(context)),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        14,
+        CopyStyle.hPad,
+        20,
       ),
+      children: [
+        Row(
+          children: [
+            Text(
+              '搜索記錄',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: CopyStyle.titleColor(context),
+              ),
+            ),
+            const Spacer(),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () async {
+                final v = await SearchHistory.clear();
+                if (!mounted) return;
+                setState(() => _history = v);
+              },
+              child: Text(
+                '清空',
+                style: TextStyle(fontSize: 12, color: CopyStyle.subColor(context)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final k in _history)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () async {
+                  _controller.text = k;
+                  await _search();
+                  if (!mounted) return;
+                  setState(() {});
+                },
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                  decoration: BoxDecoration(
+                    color: CopyStyle.chipBg(context),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 170),
+                        child: Text(
+                          k,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CopyStyle.titleColor(context),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: () async {
+                          final v = await SearchHistory.remove(k);
+                          if (!mounted) return;
+                          setState(() => _history = v);
+                        },
+                        child: Icon(
+                          Icons.close,
+                          size: 14,
+                          color: CopyStyle.subColor(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

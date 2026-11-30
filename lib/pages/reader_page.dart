@@ -29,11 +29,14 @@ class ReaderPage extends StatefulWidget {
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
-/// 一页：图片地址 + 它属于第几话（用于标题跟着阅读位置变）。
+/// 列表中的一行：页面图片，或两话之间的「下一話」隔断。
 class _Page {
-  const _Page(this.url, this.chapterIndex);
+  const _Page(this.url, this.chapterIndex, this.chapterName);
   final String url;
   final int chapterIndex;
+  final String chapterName;
+
+  bool get isDivider => url.isEmpty;
 }
 
 class _LoadedChapter {
@@ -125,8 +128,11 @@ class _ReaderPageState extends State<ReaderPage> {
   void _rebuildPages() {
     _pages.clear();
     for (var c = 0; c < _chapters.length; c++) {
-      for (final url in _chapters[c].detail.contents) {
-        _pages.add(_Page(url, c));
+      final chapter = _chapters[c];
+      // 只在两话之间加隔断，第一话前面不加
+      if (c > 0) _pages.add(_Page('', c, chapter.name));
+      for (final url in chapter.detail.contents) {
+        _pages.add(_Page(url, c, chapter.name));
       }
     }
   }
@@ -223,8 +229,10 @@ class _ReaderPageState extends State<ReaderPage> {
                     itemBuilder: (_, i) {
                       if (i >= _pages.length) return _buildTail();
                       _onItemBuilt(i);
+                      final page = _pages[i];
+                      if (page.isDivider) return _buildChapterDivider(page);
                       return CachedNetworkImage(
-                        imageUrl: _pages[i].url,
+                        imageUrl: page.url,
                         fit: BoxFit.fitWidth,
                         width: double.infinity,
                         fadeInDuration: const Duration(milliseconds: 120),
@@ -252,7 +260,6 @@ class _ReaderPageState extends State<ReaderPage> {
           ),
           if (_chromeVisible) _buildTopBar(),
           if (_chromeVisible) _buildBottomBar(),
-          _buildProgressBar(),
         ],
       ),
     );
@@ -300,30 +307,32 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  /// 阅读进度条：贴在屏幕最底部，工具栏收起时也能看进度。
-  Widget _buildProgressBar() {
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      child: IgnorePointer(
-        child: AnimatedBuilder(
-          animation: _scroll,
-          builder: (context, _) {
-            final p = _readablePosition(_scroll);
-            final max = p?.maxScrollExtent ?? 0;
-            final value = max <= 0 ? 0.0 : (p!.pixels / max).clamp(0.0, 1.0);
-            return Container(
-              height: 3,
-              color: Colors.white.withValues(alpha: 0.12),
-              alignment: Alignment.centerLeft,
-              child: FractionallySizedBox(
-                widthFactor: value,
-                child: Container(color: CopyStyle.brandLight),
+  /// 两话之间的间隔提示：一条细线 + 「下一話 · 章节名」，就是列表里的普通一行，不挡内容。
+  Widget _buildChapterDivider(_Page page) {
+    return Container(
+      color: Colors.black,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(height: 1, color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              page.chapterName.isEmpty ? '下一話' : '下一話 · ${page.chapterName}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.55),
+                fontSize: 11,
               ),
-            );
-          },
-        ),
+            ),
+          ),
+          Expanded(
+            child: Container(height: 1, color: Colors.white.withValues(alpha: 0.14)),
+          ),
+        ],
       ),
     );
   }
@@ -407,7 +416,6 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
             ),
-            _ProgressLabel(scroll: _scroll),
           ],
         ),
       ),
@@ -512,39 +520,6 @@ class _ReaderPageState extends State<ReaderPage> {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// 只有在布局完成后才可以读 maxScrollExtent，否则会空指针（首帧就是这种情况）。
-ScrollPosition? _readablePosition(ScrollController c) {
-  if (!c.hasClients) return null;
-  final p = c.position;
-  return p.hasContentDimensions ? p : null;
-}
-
-/// 顶部工具栏右侧的「12%」进度文字。
-class _ProgressLabel extends StatelessWidget {
-  const _ProgressLabel({required this.scroll});
-
-  final ScrollController scroll;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: scroll,
-      builder: (context, _) {
-        final p = _readablePosition(scroll);
-        final max = p?.maxScrollExtent ?? 0;
-        final value = max <= 0 ? 0.0 : (p!.pixels / max).clamp(0.0, 1.0);
-        return Padding(
-          padding: const EdgeInsets.only(left: 8),
-          child: Text(
-            '${(value * 100).toStringAsFixed(0)}%',
-            style: const TextStyle(color: Colors.white70, fontSize: 11),
-          ),
-        );
-      },
     );
   }
 }

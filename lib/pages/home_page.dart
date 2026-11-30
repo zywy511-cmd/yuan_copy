@@ -27,6 +27,8 @@ class _HomePageState extends State<HomePage> {
 
   final _api = CopyApi.instance;
 
+  final _pageController = PageController();
+
   CopyHome? _home;
   bool _loading = true;
   Object? _error;
@@ -123,12 +125,37 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// 点顶部标签：切页 + 动画滑过去 + 缺数据就拉。
   void _onTabChanged(int index) {
     if (_tab == index) return;
     setState(() => _tab = index);
+    _ensureLoaded(index);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  /// 左右滑动切换：只更新状态，不反过来驱动 PageView（否则会抖动）。
+  void _onPageSwiped(int index) {
+    if (_tab == index) return;
+    setState(() => _tab = index);
+    _ensureLoaded(index);
+  }
+
+  void _ensureLoaded(int index) {
     if (index == 1 && _newest.isEmpty) _loadNewest();
     if (index == 2 && _discover.isEmpty) _loadDiscover();
     if (index == 3 && _ranks.isEmpty) _loadRanks();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
   }
 
   void _openComic(Comic comic) {
@@ -171,11 +198,19 @@ class _HomePageState extends State<HomePage> {
             onRankTap: () => _onTabChanged(3),
           ),
           Expanded(
-            child: RefreshIndicator(
-              color: CopyStyle.brand,
-              backgroundColor: CopyStyle.sectionBg(context),
-              onRefresh: _refreshCurrent,
-              child: _buildBody(),
+            child: PageView(
+              controller: _pageController,
+              // 左右滑动切换四栏；iOS 惯性手感
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              onPageChanged: _onPageSwiped,
+              children: [
+                _page(0, _buildHome()),
+                _page(1, _buildNewest()),
+                _page(2, _buildDiscover()),
+                _page(3, _buildRanking()),
+              ],
             ),
           ),
         ],
@@ -183,17 +218,17 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildBody() {
-    switch (_tab) {
-      case 1:
-        return _buildNewest();
-      case 2:
-        return _buildDiscover();
-      case 3:
-        return _buildRanking();
-      default:
-        return _buildHome();
-    }
+  /// 每一栏各自带下拉刷新。
+  Widget _page(int index, Widget child) {
+    return RefreshIndicator(
+      color: CopyStyle.brand,
+      backgroundColor: CopyStyle.sectionBg(context),
+      onRefresh: () async {
+        if (index != _tab) return;
+        await _refreshCurrent();
+      },
+      child: child,
+    );
   }
 
   Widget _buildHome() {
