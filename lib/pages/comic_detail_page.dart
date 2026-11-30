@@ -31,6 +31,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   List<Chapter> _chapters = const [];
   bool _loading = true;
   Object? _error;
+  Object? _chapterError;
   bool _ascending = true;
   bool _fav = false;
 
@@ -48,25 +49,35 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _chapterError = null;
     });
+
+    // 详情与章节分开请求、分开容错：章节挂了也要能把封面/简介渲染出来，
+    // 而不是整页一起白掉。
+    Comic? comic;
+    Object? detailError;
     try {
-      final results = await Future.wait([
-        _api.comicDetail(widget.pathWord),
-        _api.chapters(widget.pathWord),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _comic = results[0] as Comic;
-        _chapters = (results[1] as ({List<Chapter> list, int total})).list;
-        _loading = false;
-      });
+      comic = await _api.comicDetail(widget.pathWord);
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = e;
-      });
+      detailError = e;
     }
+
+    ({List<Chapter> list, int total})? chapterData;
+    Object? chapterError;
+    try {
+      chapterData = await _api.chapters(widget.pathWord);
+    } catch (e) {
+      chapterError = e;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _comic = comic ?? _comic;
+      _chapters = chapterData?.list ?? const [];
+      _chapterError = chapterError;
+      _error = (comic == null && _comic == null) ? (detailError ?? '详情加载失败') : null;
+      _loading = false;
+    });
   }
 
   void _openChapter(Chapter chapter) {
@@ -119,7 +130,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       body: _loading && _comic == null
           ? const Center(child: CircularProgressIndicator())
           : _error != null && _comic == null
-              ? CopyErrorHint(message: '加载失败：$_error', onRetry: _load)
+              ? CopyErrorHint(message: '加载失败：$_error\n\n${_api.lastErrorLog}', onRetry: _load)
               : _buildContent(_comic!),
     );
   }
@@ -327,7 +338,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: CopyStyle.hPad),
           sliver: _chapters.isEmpty
-              ? const SliverToBoxAdapter(child: CopyEmptyHint(text: '暂无章节'))
+              ? SliverToBoxAdapter(
+                  child: _chapterError == null
+                      ? const CopyEmptyHint(text: '暂无章节')
+                      : CopyErrorHint(
+                          message: '章節加載失敗：$_chapterError',
+                          onRetry: _load,
+                        ),
+                )
               : SliverGrid(
                   gridDelegate:
                       const SliverGridDelegateWithFixedCrossAxisCount(

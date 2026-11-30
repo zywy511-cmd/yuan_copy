@@ -25,7 +25,11 @@ class CopyApiException implements Exception {
 class CopyApi {
   CopyApi._();
 
-  static final CopyApi instance = CopyApi._();
+  /// 测试用的可替换入口：单元测试里可以把 [instance] 换成一个返回固定数据的假实现。
+  static CopyApi instance = CopyApi._();
+
+  /// 供单元测试构造假实现（子类可覆盖各业务方法）。
+  CopyApi.forTest();
 
   /// 默认线路（与 kira 的 `defaultCopyApiHost` 一致）
   static const defaultHost = 'api.copy202601.com';
@@ -46,12 +50,15 @@ class CopyApi {
 
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 12),
-      receiveTimeout: const Duration(seconds: 20),
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 15),
       validateStatus: (_) => true,
       responseType: ResponseType.json,
     ),
   );
+
+  /// 最近一次全线路失败时的诊断信息，页面可直接展示给用户排查。
+  String lastErrorLog = '';
 
   String _host = defaultHost;
   String _version = defaultVersion;
@@ -72,49 +79,102 @@ class CopyApi {
 
   // ── 底层请求 ──────────────────────────────────────────────────────
 
-  /// 依次尝试线路，直到拿到 `code == 200` 的 `results`。
+  /// 线路竞速：所有线路并发请求，谁先拿到 **符合要求** 的 `results` 谁赢。
+  ///
+  /// 早先是串行重试，一条线路连不上就要等满超时（7 条线路串起来能白屏一分多钟），
+  /// 真机上表现就是「详情页一直转圈」。改成并发后最坏情况等于单条线路的超时时间。
+  ///
+  /// 但并发也带来新问题：有的线路数据是残缺的（接口返回 `code=200` 却给空列表），
+  /// 谁快谁赢就会拿到残缺数据。所以这里加了 [prefer] 判定——只有内容合格才算成功；
+  /// 全都不合格时才退回第一条成功的响应，避免真的空数据时页面永远转圈。
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, dynamic>? params,
+    bool Function(Map<String, dynamic> results)? prefer,
   }) async {
     final hosts = <String>[_host, ..._pool.where((h) => h != _host)];
-    Object? lastError;
-    for (final host in hosts) {
-      try {
-        final resp = await _dio.get(
-          'https://$host$path',
-          queryParameters: params,
-          options: Options(headers: _headers),
-        );
-        final data = _decode(resp.data);
-        if (data is Map) {
-          final code = data['code'];
-          if (code == 200) {
-            final results = data['results'];
-            // 某些线路会返回 code=200 但 results 为 null（空壳响应），
-            // 这种要当成失败继续换线路，否则页面会拿到一片空白。
-            if (results is Map) {
-              if (host != _host) _host = host;
-              return Map<String, dynamic>.from(results);
-            }
-            if (results is List) return {'list': results};
-            lastError = CopyApiException('线路返回空结果，已切换线路');
-            continue;
-          }
-          lastError = CopyApiException(
-            data['message']?.toString() ?? '请求失败',
-            code: code is int ? code : int.tryParse('$code'),
-          );
-        } else {
-          lastError = CopyApiException('无法解析返回内容（HTTP ${resp.statusCode}）');
-        }
-      } catch (e) {
-        lastError = e;
+    final completer = Completer<Map<String, dynamic>>();
+    final log = <String>[];
+    Map<String, dynamic>? fallback;
+    String? fallbackHost;
+    var finished = 0;
+
+    void finish(String host, Map<String, dynamic> results) {
+      if (!completer.isCompleted) {
+        if (host != _host) _host = host;
+        completer.complete(results);
       }
     }
-    throw lastError is CopyApiException
-        ? lastError
-        : CopyApiException('所有线路均不可用：$lastError');
+
+    void launch(String host) {
+      _request(host, path, params).then((results) {
+        finished++;
+        final ok = prefer == null || prefer(results);
+        if (ok) {
+          finish(host, results);
+        } else {
+          fallback ??= results;
+          fallbackHost ??= host;
+          if (finished == hosts.length && !completer.isCompleted) {
+            finish(fallbackHost!, fallback!);
+          }
+        }
+      }).catchError((Object e) {
+        finished++;
+        log.add('$host: ${e is CopyApiException ? e.message : e}');
+        if (finished == hosts.length && !completer.isCompleted) {
+          lastErrorLog = log.join(' | ');
+          if (fallback != null) {
+            finish(fallbackHost!, fallback!);
+          } else {
+            completer.completeError(
+              CopyApiException('所有线路均不可用：${log.take(3).join('；')}'),
+            );
+          }
+        }
+      });
+    }
+
+    // 当前线路先跑，给它 1.2 秒的领先时间；慢了再把其余线路一起放出去并发，
+    // 既省流量又不会因为一条死线路把首屏拖到十几秒。
+    launch(hosts.first);
+    final starter = Timer(const Duration(milliseconds: 1200), () {
+      if (completer.isCompleted) return;
+      for (final host in hosts.skip(1)) {
+        if (finished + 1 >= hosts.length && completer.isCompleted) break;
+        launch(host);
+      }
+    });
+    return completer.future.whenComplete(starter.cancel);
+  }
+
+  /// 单条线路的一次请求，返回非空的 `results`。
+  Future<Map<String, dynamic>> _request(
+    String host,
+    String path,
+    Map<String, dynamic>? params,
+  ) async {
+    final resp = await _dio.get(
+      'https://$host$path',
+      queryParameters: params,
+      options: Options(headers: _headers),
+    );
+    final data = _decode(resp.data);
+    if (data is! Map) {
+      throw CopyApiException('无法解析返回内容（HTTP ${resp.statusCode}）');
+    }
+    final code = data['code'];
+    if (code != 200) {
+      throw CopyApiException(
+        data['message']?.toString() ?? '请求失败',
+        code: code is int ? code : int.tryParse('$code'),
+      );
+    }
+    final results = data['results'];
+    if (results is Map) return Map<String, dynamic>.from(results);
+    if (results is List) return {'list': results};
+    // 某些线路会返回 code=200 但 results 为 null（空壳响应），当失败处理继续换线路。
+    throw CopyApiException('线路返回空结果');
   }
 
   dynamic _decode(dynamic data) {
@@ -186,6 +246,7 @@ class CopyApi {
     final data = await _get(
       '/api/v3/h5/homeIndex2',
       params: {'platform': 3},
+      prefer: _preferAnyNonEmptyKey(['banners', 'recComics', 'rankDay', 'topics']),
     );
     return CopyHome.fromJson(data);
   }
@@ -199,6 +260,7 @@ class CopyApi {
     final data = await _get(
       '/api/v3/recs',
       params: {'pos': pos, 'limit': limit, 'offset': offset, 'platform': 3},
+      prefer: _preferNonEmptyList,
     );
     return _nestedList(data);
   }
@@ -211,6 +273,7 @@ class CopyApi {
     final data = await _get(
       '/api/v3/update/newest',
       params: {'date': '', 'limit': limit, 'offset': offset, 'platform': 3},
+      prefer: _preferNonEmptyList,
     );
     return _nestedList(data);
   }
@@ -232,6 +295,7 @@ class CopyApi {
         'offset': offset,
         'platform': 3,
       },
+      prefer: _preferNonEmptyList,
     );
     return _nestedList(data);
   }
@@ -253,6 +317,7 @@ class CopyApi {
         'platform': 3,
         'theme': ?theme,
       },
+      prefer: _preferNonEmptyList,
     );
     return _directList(data);
   }
@@ -262,6 +327,12 @@ class CopyApi {
     final data = await _get(
       '/api/v3/comic2/$pathWord',
       params: {'platform': 3},
+      // 有线路会返回 code=200 但 comic 为空，必须判内容
+      prefer: (r) {
+        final comic = r['comic'];
+        return comic is Map &&
+            (comic['name']?.toString().isNotEmpty ?? false);
+      },
     );
     return Comic.fromDetailJson(data);
   }
@@ -276,6 +347,7 @@ class CopyApi {
     final data = await _get(
       '/api/v3/comic/$pathWord/group/$group/chapters',
       params: {'limit': limit, 'offset': offset},
+      prefer: (r) => r['list'] is List && (r['list'] as List).isNotEmpty,
     );
     final list = data['list'];
     final chapters = list is List
@@ -292,6 +364,11 @@ class CopyApi {
     final data = await _get(
       '/api/v3/comic/$pathWord/chapter/$chapterUuid',
       params: {'platform': 3},
+      prefer: (r) {
+        final chapter = r['chapter'];
+        final contents = chapter is Map ? chapter['contents'] : null;
+        return contents is List && contents.isNotEmpty;
+      },
     );
     return ChapterDetail.fromJson(data);
   }
@@ -311,6 +388,7 @@ class CopyApi {
         'offset': offset,
         'free_type': 1,
       },
+      prefer: _preferNonEmptyList,
     );
     return _directList(data);
   }
@@ -328,6 +406,22 @@ class CopyApi {
         .map((e) => ComicTheme.fromJson(Map<String, dynamic>.from(e)))
         .toList();
   }
+
+  // ── 内容合格判定 ──────────────────────────────────────────────────
+
+  static bool _preferNonEmptyList(Map<String, dynamic> r) {
+    final list = r['list'];
+    if (list is List) return list.isNotEmpty;
+    // homeIndex2 之类的结构里没有顶层 list，退化为「任意数组非空」
+    return r.values.any((v) => v is List && v.isNotEmpty);
+  }
+
+  static bool Function(Map<String, dynamic>) _preferAnyNonEmptyKey(
+    List<String> keys,
+  ) => (r) => keys.any((k) {
+    final v = r[k];
+    return v is List && v.isNotEmpty;
+  });
 
   // ── 列表解析 ──────────────────────────────────────────────────────
 
