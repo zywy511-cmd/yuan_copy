@@ -1,0 +1,76 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/copy_theme.dart';
+import 'bookshelf_page.dart';
+import 'home_page.dart';
+import 'profile_page.dart';
+
+/// 底部导航外壳：精選 / 書架 / 我的。
+class RootPage extends StatefulWidget {
+  const RootPage({super.key});
+
+  @override
+  State<RootPage> createState() => _RootPageState();
+}
+
+class _RootPageState extends State<RootPage> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: CopyStyle.pageBg(context),
+      body: IndexedStack(
+        index: _index,
+        children: const [HomePage(), BookshelfPage(), ProfilePage()],
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: CopyStyle.sectionBg(context),
+          border: Border(
+            top: BorderSide(color: CopyStyle.dividerColor(context), width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 52,
+            child: Row(
+              children: [
+                _navItem(0, Icons.home_filled, Icons.home_outlined, '精選'),
+                _navItem(1, Icons.menu_book, Icons.menu_book_outlined, '書架'),
+                _navItem(2, Icons.person, Icons.person_outline, '我的'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem(int index, IconData active, IconData inactive, String label) {
+    final selected = _index == index;
+    final color = selected ? CopyStyle.brand : CopyStyle.subColor(context);
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _index = index),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(selected ? active : inactive, size: 21, color: color),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                color: color,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

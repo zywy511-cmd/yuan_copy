@@ -1,0 +1,164 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api/copy_api.dart';
+import '../theme/copy_theme.dart';
+
+/// 我的：线路状态、版本、清除缓存。
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  bool _busy = false;
+
+  Future<void> _diagnose() async {
+    setState(() => _busy = true);
+    await CopyApi.instance.refreshDomains();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('当前线路：${CopyApi.instance.host}')),
+    );
+  }
+
+  Future<void> _clearCache() async {
+    await SharedPreferences.getInstance().then((p) => p.remove('fav_comics_v1'));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已清除本地收藏数据')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: CopyStyle.pageBg(context),
+      appBar: AppBar(title: const Text('我的')),
+      body: ListView(
+        children: [
+          Container(
+            margin: const EdgeInsets.all(CopyStyle.hPad),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: CopyStyle.sectionBg(context),
+              borderRadius: BorderRadius.circular(CopyStyle.cardRadius),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 26,
+                  backgroundColor: CopyStyle.brand,
+                  child: const Icon(Icons.person, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '未登錄',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: CopyStyle.titleColor(context),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '登錄能力暂未接入，当前为只读模式',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          _tile(
+            context,
+            icon: Icons.wifi_tethering,
+            title: '線路診斷',
+            subtitle: CopyApi.instance.host,
+            onTap: _diagnose,
+            trailing: _busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+          ),
+          _tile(
+            context,
+            icon: Icons.info_outline,
+            title: '接口版本',
+            subtitle: 'COPY ${CopyApi.instance.version} / platform 3',
+          ),
+          _tile(
+            context,
+            icon: Icons.cleaning_services_outlined,
+            title: '清除本地數據',
+            subtitle: '仅清空本地收藏，不影响账号',
+            onTap: _clearCache,
+          ),
+          Padding(
+            padding: const EdgeInsets.all(CopyStyle.hPad),
+            child: Text(
+              '本应用仅作为第三方阅读客户端，漫画内容均来自拷贝漫画官方接口，'
+              '版权归原作者与平台所有。',
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.6,
+                color: CopyStyle.subColor(context),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    VoidCallback? onTap,
+    Widget? trailing,
+  }) {
+    return Container(
+      color: CopyStyle.sectionBg(context),
+      margin: const EdgeInsets.only(bottom: 1),
+      child: ListTile(
+        onTap: onTap,
+        leading: Icon(icon, color: CopyStyle.brand),
+        title: Text(
+          title,
+          style: TextStyle(fontSize: 14, color: CopyStyle.titleColor(context)),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: CopyStyle.subColor(context),
+                ),
+              ),
+        trailing: trailing ??
+            (onTap == null
+                ? null
+                : Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: CopyStyle.subColor(context),
+                  )),
+      ),
+    );
+  }
+}
