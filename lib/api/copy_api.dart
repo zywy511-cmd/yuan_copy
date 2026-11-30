@@ -147,31 +147,93 @@ class CopyApi {
       return cached.data;
     }
 
-    // 只打当前这一条线路：线路由「我的 → 固定線路」手动决定，不再自动切换。
-    // 失败时原地重试一次，专治偶发的拦截页/网络抖动。
-    Object? last;
+    // 线路并发竞速：当前线路先跑并给 1.2 秒领先，慢了就放其余线路一起并发；
+    // 只有「内容合格」的响应才算赢，命中的线路会被记住并写回线路池。
+    // 整批线路最多再来一轮，用来抵消偶发的 Cloudflare 拦截页。
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final data = await _request(_host, path, params, headers);
-        if (prefer != null && !prefer(data)) {
-          last = CopyApiException('線路返回數據不完整（$_host）');
-        } else {
-          // 空列表不进缓存，避免重试直接命中同一份空数据
-          final lists = data.values.whereType<List>();
-          if (!(lists.isNotEmpty && lists.every((l) => l.isEmpty))) {
-            _cache[cacheKey] = (data: data, at: DateTime.now());
-          }
-          return data;
+        final data = await _race(
+          path,
+          params: params,
+          prefer: prefer,
+          headers: headers,
+        );
+        // 空列表不进缓存，否则第二次重试会直接拿到同一份空数据
+        final lists = data.values.whereType<List>();
+        if (!(lists.isNotEmpty && lists.every((l) => l.isEmpty))) {
+          _cache[cacheKey] = (data: data, at: DateTime.now());
         }
+        return data;
       } catch (e) {
-        last = e;
+        lastErrorLog = '$path 全部線路失敗：$e';
+        if (attempt == 1) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-      await Future<void>.delayed(Duration(milliseconds: 200 + attempt * 300));
     }
-    lastErrorLog = '$_host 請求失敗：$last';
-    throw last is CopyApiException
-        ? last
-        : CopyApiException('線路 $_host 請求失敗：$last');
+    throw CopyApiException('请求失败');
+  }
+
+  Future<Map<String, dynamic>> _race(
+    String path, {
+    Map<String, dynamic>? params,
+    bool Function(Map<String, dynamic> results)? prefer,
+    Map<String, String>? headers,
+  }) async {
+    final hosts = <String>[_host, ..._pool.where((h) => h != _host)];
+    final completer = Completer<Map<String, dynamic>>();
+    final log = <String>[];
+    Map<String, dynamic>? fallback;
+    String? fallbackHost;
+    var finished = 0;
+
+    void finish(String host, Map<String, dynamic> results) {
+      if (!completer.isCompleted) {
+        if (host != _host) {
+          _host = host;
+          _savePool();
+        }
+        completer.complete(results);
+      }
+    }
+
+    void launch(String host) {
+      _request(host, path, params, headers).then((results) {
+        finished++;
+        if (prefer == null || prefer(results)) {
+          finish(host, results);
+        } else {
+          fallback ??= results;
+          fallbackHost ??= host;
+          if (finished == hosts.length && !completer.isCompleted) {
+            finish(fallbackHost!, fallback!);
+          }
+        }
+      }).catchError((Object e) {
+        finished++;
+        log.add('$host: ${e is CopyApiException ? e.message : e}');
+        if (finished == hosts.length && !completer.isCompleted) {
+          lastErrorLog = log.join(' | ');
+          if (fallback != null) {
+            finish(fallbackHost!, fallback!);
+          } else {
+            completer.completeError(
+              CopyApiException('所有線路均不可用：${log.take(3).join('；')}'),
+            );
+          }
+        }
+      });
+    }
+
+    // 当前线路先跑，给 1.2 秒领先时间；慢了再把其余线路一起并发。
+    launch(hosts.first);
+    final starter = Timer(const Duration(milliseconds: 1200), () {
+      if (completer.isCompleted) return;
+      for (final host in hosts.skip(1)) {
+        if (completer.isCompleted) break;
+        launch(host);
+      }
+    });
+    return completer.future.whenComplete(starter.cancel);
   }
 
   /// 单条线路的一次请求，返回非空的 `results`。

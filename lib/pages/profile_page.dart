@@ -201,7 +201,7 @@ class _ProfilePageState extends State<ProfilePage> {
             context,
             icon: Icons.dns_outlined,
             title: '固定線路',
-            subtitle: '手動選擇，當前 ${CopyApi.instance.host}',
+            subtitle: '自動競速選線，也可手動指定（當前 ${CopyApi.instance.host}）',
             onTap: _pickHost,
           ),
           _tile(
