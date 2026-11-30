@@ -47,9 +47,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     _comic = widget.initialComic;
     LastViewed.lastPathWord = widget.pathWord;
     _load();
-    Favorites.contains(widget.pathWord).then((v) {
-      if (mounted) setState(() => _fav = v);
-    });
   }
 
   Future<void> _load() async {
@@ -79,6 +76,13 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
     if (!mounted) return;
     final resolved = comic ?? _comic;
+    final uuidNow = resolved?.uuid ?? '';
+    if (uuidNow.isNotEmpty) {
+      final hasUuid = uuidNow;
+      Favorites.contains(hasUuid).then((v) {
+        if (mounted) setState(() => _fav = v);
+      });
+    }
     if (resolved != null) {
       HistoryStore.touch(
         pathWord: widget.pathWord,

@@ -727,6 +727,66 @@ class CopyApi {
   }
 
   /// 漫画详情
+  // ── 账号书架（收藏） ─────────────────────────────────────────────
+
+  /// 收藏 / 取消收藏（必须登录，收藏归属账号，换账号就是另一份书架）。
+  Future<void> toggleCollect(String comicUuid, {required bool collect}) async {
+    if (!loggedIn) throw CopyApiException('請先登錄');
+    final resp = await _dio.post(
+      'https://$_host/api/v3/member/collect/comic',
+      data: 'comic_id=$comicUuid&is_collect=${collect ? 1 : 0}',
+      options: Options(
+        headers: _headers,
+        contentType: Headers.formUrlEncodedContentType,
+      ),
+    );
+    final data = _decode(resp.data);
+    final code = data is Map ? data['code'] : null;
+    if (code == 200) {
+      _cache.removeWhere((k, _) => k.contains('/member/collect/'));
+      return;
+    }
+    final message = data is Map
+        ? (data['detail'] ?? data['message'])?.toString()
+        : null;
+    throw CopyApiException(
+      message ?? '收藏失敗（HTTP ${resp.statusCode}）',
+      code: code is int ? code : int.tryParse('$code'),
+    );
+  }
+
+  /// 账号书架列表（服务端收藏）。`ordering` 默认按收藏时间倒序。
+  Future<({List<Comic> list, int total})> bookshelf({
+    int limit = 20,
+    int offset = 0,
+    String ordering = '-datetime_modifier',
+  }) async {
+    if (!loggedIn) return (list: const <Comic>[], total: 0);
+    final data = await _get(
+      '/api/v3/member/collect/comics',
+      params: {
+        'free_type': 1,
+        'limit': limit,
+        'offset': offset,
+        'ordering': ordering,
+        '_update': true,
+      },
+    );
+    final raw = data['list'];
+    final comics = <Comic>[];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map && e['comic'] is Map) {
+          comics.add(Comic.fromJson(Map<String, dynamic>.from(e['comic'] as Map)));
+        }
+      }
+    }
+    final total = data['total'] is int
+        ? data['total'] as int
+        : int.tryParse('${data['total']}') ?? comics.length;
+    return (list: comics, total: total);
+  }
+
   Future<Comic> comicDetail(String pathWord) async {
     final data = await _get(
       '/api/v3/comic2/$pathWord',

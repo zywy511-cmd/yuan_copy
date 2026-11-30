@@ -24,16 +24,51 @@ class _BookshelfPageState extends State<BookshelfPage> {
   @override
   void initState() {
     super.initState();
+    Auth.instance.addListener(_onAuthChanged);
     _load();
   }
 
-  Future<void> _load() async {
-    final items = await Favorites.load();
+  @override
+  void dispose() {
+    Auth.instance.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  /// 登录 / 退出 / 换账号：书架重新从账号拉取。
+  void _onAuthChanged() {
     if (!mounted) return;
-    setState(() {
-      _items = items;
-      _loading = false;
-    });
+    setState(() => _loading = true);
+    _load();
+  }
+
+  Object? _error;
+
+  /// 书架完全取自账号：登录 / 换账号都会重新拉一遍服务端收藏。
+  Future<void> _load() async {
+    if (!Auth.instance.loggedIn) {
+      if (!mounted) return;
+      setState(() {
+        _items = const [];
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+    try {
+      final items = await Favorites.load();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e;
+      });
+    }
   }
 
   @override
@@ -122,6 +157,19 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
   Widget _buildShelf(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return ListView(
+        children: [
+          CopyErrorHint(
+            message: '書架加載失敗：$_error',
+            onRetry: () {
+              setState(() => _loading = true);
+              _load();
+            },
+          ),
+        ],
+      );
+    }
     return _items.isEmpty
         ? const CopyEmptyHint(text: '收藏的漫畫會出現在這裡')
         : GridView.builder(

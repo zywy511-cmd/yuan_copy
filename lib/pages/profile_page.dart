@@ -80,7 +80,8 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _clearCache() async {
-    await SharedPreferences.getInstance().then((p) => p.remove('fav_comics_v1'));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('history_v1');
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('已清除本地收藏数据')),
@@ -213,8 +214,8 @@ class _ProfilePageState extends State<ProfilePage> {
           _tile(
             context,
             icon: Icons.cleaning_services_outlined,
-            title: '清除本地數據',
-            subtitle: '仅清空本地收藏，不影响账号',
+            title: '清除瀏覽記錄',
+            subtitle: '只清本地記錄，不影響賬號收藏',
             onTap: _clearCache,
           ),
           Padding(
