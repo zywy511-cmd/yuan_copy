@@ -1,5 +1,4 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/copy_api.dart';
@@ -10,11 +9,8 @@ import '../widgets/comments_sheet.dart';
 
 /// 阅读器：纵向长图、点按切换工具栏、章节连续阅读（滚到末尾自动接下一话）。
 ///
-/// 预加载策略（和 kira 的阅读体验对齐）：
-/// * 一话加载完成后先「预热」前 10 张：前 4 张并发下载，剩下的排队接着下（并发上限 4）；
-/// * 滚动时把已渲染到的下标往后推 10 张继续预热，保证手指到哪都有缓存；
-/// * 预热走磁盘缓存（`DefaultCacheManager`），和 [CachedNetworkImage] 用同一份缓存，
-///   命中时几乎立刻出图，又不会把十几张长图全塞进内存。
+/// 加载方式回到最朴素的懒加载：`ListView.builder` + `CachedNetworkImage` 按需构建、
+/// 按需下载（不做事先预热）。章节仍然会自动接续，接上来的部分同样按需加载。
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -54,10 +50,6 @@ class _LoadedChapter {
 class _ReaderPageState extends State<ReaderPage> {
   final _api = CopyApi.instance;
   final _scroll = ScrollController();
-  final _warmer = _Prewarmer(concurrent: 4);
-
-  static const _warmBatch = 10;
-  static const _warmLead = 4;
 
   final List<_LoadedChapter> _chapters = [];
   final List<_Page> _pages = [];
@@ -69,7 +61,6 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _chromeVisible = true;
   bool _appending = false;
   bool _appendFailed = false;
-  int _warmCursor = 0; // 已预热到的下标（游标）
   String? _shownChapterUuid;
 
   ChapterDetail? get _current =>
@@ -83,7 +74,6 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
-    _warmer.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -97,10 +87,8 @@ class _ReaderPageState extends State<ReaderPage> {
       _uuid = uuid;
       _chapters.clear();
       _pages.clear();
-      _warmCursor = 0;
       _shownChapterUuid = null;
     });
-    _warmer.reset();
     try {
       final detail = await _api.chapter(widget.pathWord, uuid);
       if (!mounted) return;
@@ -123,7 +111,6 @@ class _ReaderPageState extends State<ReaderPage> {
         chapterName: _name,
         chapterUuid: _chapters.last.uuid,
       );
-      _prewarmFrom(0);
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _maybeAppendNext();
     } catch (e) {
@@ -144,21 +131,8 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// 从 [from] 起预热一批（最多 10 张），只往后推进，不回退。
-  void _prewarmFrom(int from) {
-    final start = from < _warmCursor ? _warmCursor : from;
-    final end = (start + _warmBatch) > _pages.length
-        ? _pages.length
-        : start + _warmBatch;
-    if (end <= start) return;
-    _warmer.addAll([for (var i = start; i < end; i++) _pages[i].url]);
-    _warmCursor = end;
-  }
-
   /// 读得越往下，预热窗口也往后走。
   void _onItemBuilt(int index) {
-    if (index >= _warmCursor - _warmLead) _prewarmFrom(index);
-
     if (index < _pages.length) {
       final ch = _chapters[_pages[index].chapterIndex];
       // itemBuilder 在 build 期间被调用，这里不能直接 setState，推到下一帧
@@ -201,7 +175,6 @@ class _ReaderPageState extends State<ReaderPage> {
         _appendFailed = false;
         _uuid = _chapters.last.uuid;
       });
-      _prewarmFrom(_pages.length - detail.contents.length);
     } catch (e) {
       if (!mounted) return;
       setState(() => _appendFailed = true);
@@ -540,59 +513,6 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
-  }
-}
-
-/// 图片预热器：把长图先落进磁盘缓存，滚到时直接命中。
-///
-/// 队列 + 并发 4：一话进来先并发下前 4 张，其余排队，每完成一张自动补下一张；
-/// 首屏最快出图，也不会一口气把整话几百张请求打爆。
-class _Prewarmer {
-  _Prewarmer({this.concurrent = 4});
-
-  final int concurrent;
-  final _queue = <String>[];
-  final _inFlight = <String>{};
-  int _active = 0;
-  bool _disposed = false;
-
-  void reset() {
-    _queue.clear();
-    _inFlight.clear();
-  }
-
-  void dispose() {
-    _disposed = true;
-    _queue.clear();
-  }
-
-  void addAll(List<String> urls) {
-    if (_disposed) return;
-    for (final u in urls) {
-      if (u.isEmpty || _inFlight.contains(u)) continue;
-      _inFlight.add(u);
-      _queue.add(u);
-    }
-    _pump();
-  }
-
-  void _pump() {
-    while (!_disposed && _active < concurrent && _queue.isNotEmpty) {
-      final url = _queue.removeAt(0);
-      _active++;
-      _fetch(url);
-    }
-  }
-
-  Future<void> _fetch(String url) async {
-    try {
-      await DefaultCacheManager().downloadFile(url);
-    } catch (_) {
-      // 失败很正常（部分图会 404），真正渲染时 CachedNetworkImage 会再试
-    } finally {
-      _active--;
-      if (!_disposed) _pump();
-    }
   }
 }
 
