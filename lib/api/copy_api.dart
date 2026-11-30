@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,11 +34,29 @@ class CopyApi {
   /// 供单元测试构造假实现（子类可覆盖各业务方法）。
   CopyApi.forTest();
 
-  /// 默认线路：官方 App 自己内置的那条。
-  static const defaultHost = 'api.manga2026.xyz';
+  /// 默认线路：固定用这一条，不再自动挑线。
+  static const defaultHost = 'mapi.fgjfghkkcenter.club';
 
   /// 默认 App 版本，用于请求头。
-  static const defaultVersion = '3.1.1';
+  static const defaultVersion = '3.0.9';
+
+  /// 登录签名密钥（与官方 App 一致，HMAC-SHA256(时间戳)）。
+  static const _authSecretBase64 = 'M2FmMDg1OTAzMTEwMzJlZmUwNjYwNTUwYTA1NjNhNTM=';
+
+  /// 官方 App 固定 umstring。
+  static const _umstring = 'b4c89ca4104ea9a97750314d791520ac';
+
+  /// 设备指纹池（对齐官方 App 上报的机型串）。
+  static const _devicePool = <(String, String)>[
+    ('3371150V-9327', 'EB0O.675141.548'),
+    ('4482161V-8412', 'SM-S9180.827361.012'),
+    ('5593272V-7523', '23127PN0CC.918234.331'),
+    ('6604383V-6634', 'V2309A.547182.194'),
+    ('7712265V-3218', 'SM-S9110.332418.905'),
+    ('8823374V-2564', '2201123C.681220.114'),
+    ('9934483V-7412', 'LIO-AL00.419362.207'),
+    ('1045592V-1856', 'PHK110.755014.426'),
+  ];
 
   /// 内置线路池：前半段是从 APK 的 libapp.so 里挖出来的官方域名，
   /// 后半段是实测能返回真实数据的节点。
@@ -46,6 +66,7 @@ class CopyApi {
   /// 真正有书的其实是 `api.manga2026.xyz` 和它下发的 `mapi.*` 集群。
   /// 所以池子里两类都留着，靠内容判定去挑真正有数据的那个。
   static const embeddedHosts = <String>[
+    'mapi.fgjfghkkcenter.club',
     'api.manga2026.xyz',
     'mapi.hotmangasg.com',
     'mapi.hotmangasd.com',
@@ -73,6 +94,15 @@ class CopyApi {
 
   String _host = defaultHost;
   String _version = defaultVersion;
+
+  /// 登录令牌，登录成功后持久化。
+  String? token;
+  Map<String, dynamic>? _user;
+
+  bool get loggedIn => token != null && token!.isNotEmpty;
+  Map<String, dynamic>? get user => _user;
+  String get userName =>
+      _user?['name']?.toString() ?? _user?['username']?.toString() ?? '';
   List<String> _pool = [...embeddedHosts];
 
   /// 成功响应的短时缓存：详情页重建、返回列表再点回来都不必重跑竞速。
@@ -90,6 +120,8 @@ class CopyApi {
     'platform': '3',
     'version': _version,
     'webp': '1',
+    if (loggedIn) 'authorization': 'Token $token',
+    if (loggedIn) 'Authorization': 'Token $token',
   };
 
   // ── 底层请求 ──────────────────────────────────────────────────────
@@ -115,93 +147,31 @@ class CopyApi {
       return cached.data;
     }
 
-    // 同一批线路最多试两轮：第一轮挑数据最全的，第二轮把所有线路再问一遍，
-    // 用来抵消偶发的 Cloudflare 拦截页（同一节点第二次往往就放行）。
+    // 只打当前这一条线路：线路由「我的 → 固定線路」手动决定，不再自动切换。
+    // 失败时原地重试一次，专治偶发的拦截页/网络抖动。
+    Object? last;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final data = await _race(
-          path,
-          params: params,
-          prefer: prefer,
-          headers: headers,
-        );
-        // 空列表不进缓存，否则第二次重试会直接拿到同一份空数据
-        final lists = data.values.whereType<List>();
-        if (!(lists.isNotEmpty && lists.every((l) => l.isEmpty))) {
-          _cache[cacheKey] = (data: data, at: DateTime.now());
-        }
-        return data;
-      } catch (e) {
-        if (attempt == 1) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-      }
-    }
-    throw CopyApiException('请求失败');
-  }
-
-  Future<Map<String, dynamic>> _race(
-    String path, {
-    Map<String, dynamic>? params,
-    bool Function(Map<String, dynamic> results)? prefer,
-    Map<String, String>? headers,
-  }) async {
-    final hosts = <String>[_host, ..._pool.where((h) => h != _host)];
-    final completer = Completer<Map<String, dynamic>>();
-    final log = <String>[];
-    Map<String, dynamic>? fallback;
-    String? fallbackHost;
-    var finished = 0;
-
-    void finish(String host, Map<String, dynamic> results) {
-      if (!completer.isCompleted) {
-        if (host != _host) {
-          _host = host;
-          _savePool();
-        }
-        completer.complete(results);
-      }
-    }
-
-    void launch(String host) {
-      _request(host, path, params, headers).then((results) {
-        finished++;
-        final ok = prefer == null || prefer(results);
-        if (ok) {
-          finish(host, results);
+        final data = await _request(_host, path, params, headers);
+        if (prefer != null && !prefer(data)) {
+          last = CopyApiException('線路返回數據不完整（$_host）');
         } else {
-          fallback ??= results;
-          fallbackHost ??= host;
-          if (finished == hosts.length && !completer.isCompleted) {
-            finish(fallbackHost!, fallback!);
+          // 空列表不进缓存，避免重试直接命中同一份空数据
+          final lists = data.values.whereType<List>();
+          if (!(lists.isNotEmpty && lists.every((l) => l.isEmpty))) {
+            _cache[cacheKey] = (data: data, at: DateTime.now());
           }
+          return data;
         }
-      }).catchError((Object e) {
-        finished++;
-        log.add('$host: ${e is CopyApiException ? e.message : e}');
-        if (finished == hosts.length && !completer.isCompleted) {
-          lastErrorLog = log.join(' | ');
-          if (fallback != null) {
-            finish(fallbackHost!, fallback!);
-          } else {
-            completer.completeError(
-              CopyApiException('所有线路均不可用：${log.take(3).join('；')}'),
-            );
-          }
-        }
-      });
-    }
-
-    // 当前线路先跑，给它 1.2 秒的领先时间；慢了再把其余线路一起放出去并发，
-    // 既省流量又不会因为一条死线路把首屏拖到十几秒。
-    launch(hosts.first);
-    final starter = Timer(const Duration(milliseconds: 1200), () {
-      if (completer.isCompleted) return;
-      for (final host in hosts.skip(1)) {
-        if (finished + 1 >= hosts.length && completer.isCompleted) break;
-        launch(host);
+      } catch (e) {
+        last = e;
       }
-    });
-    return completer.future.whenComplete(starter.cancel);
+      await Future<void>.delayed(Duration(milliseconds: 200 + attempt * 300));
+    }
+    lastErrorLog = '$_host 請求失敗：$last';
+    throw last is CopyApiException
+        ? last
+        : CopyApiException('線路 $_host 請求失敗：$last');
   }
 
   /// 单条线路的一次请求，返回非空的 `results`。
@@ -305,6 +275,7 @@ class CopyApi {
 
   /// 启动时恢复上次跑通的线路池与上次命中的线路。
   Future<void> restore() async {
+    await _restoreAuth();
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getStringList(_prefsKeyPool);
@@ -348,6 +319,212 @@ class CopyApi {
           ? android['version']?.toString()
           : results['version']?.toString();
       if (v != null && v.trim().isNotEmpty) _version = v.trim();
+    } catch (_) {
+      // 静默
+    }
+  }
+
+  // ── 登录注册（拷贝漫画 App 接口，移植 kira 的拷贝入口） ──────────
+
+  Future<({String deviceinfo, String device, String pseudoid})>
+  _deviceFingerprint() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      var deviceinfo = prefs.getString('copy_deviceinfo');
+      var device = prefs.getString('copy_device');
+      if (deviceinfo == null || device == null) {
+        final picked = _devicePool[Random().nextInt(_devicePool.length)];
+        deviceinfo = picked.$1;
+        device = picked.$2;
+        await prefs.setString('copy_deviceinfo', deviceinfo);
+        await prefs.setString('copy_device', device);
+      }
+      var pseudoid = prefs.getString('copy_pseudoid');
+      if (pseudoid == null || pseudoid.isEmpty) {
+        const chars =
+            'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        final rnd = Random();
+        pseudoid = List.generate(
+          16,
+          (_) => chars[rnd.nextInt(chars.length)],
+        ).join();
+        await prefs.setString('copy_pseudoid', pseudoid);
+      }
+      return (deviceinfo: deviceinfo, device: device, pseudoid: pseudoid);
+    } catch (_) {
+      final picked = _devicePool[Random().nextInt(_devicePool.length)];
+      return (
+        deviceinfo: picked.$1,
+        device: picked.$2,
+        pseudoid: 'abcdefghijklmnop',
+      );
+    }
+  }
+
+  Map<String, String> _authHeaders(String timestamp, String dt, String deviceinfo,
+      String device, String pseudoid) {
+    final key = base64Decode(_authSecretBase64);
+    final sig = Hmac(sha256, key).convert(utf8.encode(timestamp)).toString();
+    return {
+      'User-Agent': 'COPY/$_version',
+      'source': 'copyApp',
+      'deviceinfo': deviceinfo,
+      'device': device,
+      'pseudoid': pseudoid,
+      'dt': dt,
+      'platform': '3',
+      'version': _version,
+      'referer': 'com.copymanga.app-$_version',
+      'Accept': 'application/json',
+      'region': '0',
+      'authorization': 'Token',
+      'umstring': _umstring,
+      'x-auth-timestamp': timestamp,
+      'x-auth-signature': sig,
+      'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+    };
+  }
+
+  Future<Map<String, dynamic>> login(String username, String password) async {
+    // 与官方一致的节流，避免触发风控
+    await Future<void>.delayed(
+      Duration(milliseconds: 600 + Random().nextInt(600)),
+    );
+    final fp = await _deviceFingerprint();
+    final now = DateTime.now();
+    final ts = (now.millisecondsSinceEpoch ~/ 1000).toString();
+    final dt =
+        '${now.year}.${now.month.toString().padLeft(2, '0')}.'
+        '${now.day.toString().padLeft(2, '0')}';
+    final salt = Random().nextInt(9000) + 1000;
+    final encoded = base64Encode(utf8.encode('$password-$salt'));
+
+    final resp = await _dio.post(
+      'https://$_host/api/v3/login',
+      data: 'username=$username&password=$encoded&salt=$salt&'
+          'authorization=Token+',
+      options: Options(
+        headers: _authHeaders(ts, dt, fp.deviceinfo, fp.device, fp.pseudoid),
+        contentType: Headers.formUrlEncodedContentType,
+      ),
+    );
+    final data = _decode(resp.data);
+    if (data is Map && data['code'] == 200) {
+      final results = data['results'];
+      if (results is Map) {
+        final map = Map<String, dynamic>.from(results);
+        final serverToken = map['token']?.toString();
+        if (serverToken != null && serverToken.isNotEmpty) {
+          token = serverToken;
+          _user = map;
+          await _saveAuth();
+        }
+        return map;
+      }
+    }
+    final message = data is Map
+        ? (data['message'] ?? data['detail'])?.toString()
+        : null;
+    throw CopyApiException(message ?? '登錄失敗（HTTP ${resp.statusCode}）');
+  }
+
+  Future<void> register(String username, String password) async {
+    await Future<void>.delayed(
+      Duration(milliseconds: 600 + Random().nextInt(600)),
+    );
+    final fp = await _deviceFingerprint();
+    final now = DateTime.now();
+    final ts = (now.millisecondsSinceEpoch ~/ 1000).toString();
+    final dt =
+        '${now.year}.${now.month.toString().padLeft(2, '0')}.'
+        '${now.day.toString().padLeft(2, '0')}';
+    final salt = Random().nextInt(9000) + 1000;
+
+    final resp = await _dio.post(
+      'https://$_host/api/v3/register',
+      // 注册接口要明文密码盐值分开传，与登录的 base64(pwd-salt) 不同
+      data: 'username=$username&password=$password&salt=$salt&'
+          'authorization=Token+',
+      options: Options(
+        headers: _authHeaders(ts, dt, fp.deviceinfo, fp.device, fp.pseudoid),
+        contentType: Headers.formUrlEncodedContentType,
+      ),
+    );
+    final data = _decode(resp.data);
+    if (data is Map && data['code'] == 200) return;
+    final message = data is Map
+        ? (data['detail'] ?? data['message'])?.toString()
+        : null;
+    throw CopyApiException(message ?? '註冊失敗（HTTP ${resp.statusCode}）');
+  }
+
+  Future<void> logout() async {
+    try {
+      await _dio.post(
+        'https://$_host/api/v3/logout',
+        options: Options(
+          headers: {..._headers, 'Content-Type': Headers.formUrlEncodedContentType},
+        ),
+      );
+    } catch (_) {
+      // 服务端退出失败不影响本地状态
+    }
+    token = null;
+    _user = null;
+    _cache.removeWhere((k, _) => k.contains('/member/'));
+    await _saveAuth();
+  }
+
+  /// 刷新个人信息（登录后拉一次头像/昵称）
+  Future<void> refreshProfile() async {
+    if (!loggedIn) return;
+    try {
+      final data = await _get('/api/v3/member/info', params: {'platform': 3});
+      final profile = data['profile'];
+      if (profile is Map) {
+        _user = {
+          ...?_user,
+          ...Map<String, dynamic>.from(profile),
+        };
+        await _saveAuth();
+      }
+    } catch (_) {
+      // 静默
+    }
+  }
+
+  static const _prefsKeyToken = 'copytoken_v1';
+  static const _prefsKeyUser = 'copy_user_v1';
+
+  Future<void> _saveAuth() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (token == null) {
+        await prefs.remove(_prefsKeyToken);
+        await prefs.remove(_prefsKeyUser);
+      } else {
+        await prefs.setString(_prefsKeyToken, token!);
+        if (_user != null) {
+          await prefs.setString(_prefsKeyUser, jsonEncode(_user));
+        }
+      }
+    } catch (_) {
+      // 静默
+    }
+  }
+
+  Future<void> _restoreAuth() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedToken = prefs.getString(_prefsKeyToken);
+      if (savedToken != null && savedToken.isNotEmpty) {
+        token = savedToken;
+        final raw = prefs.getString(_prefsKeyUser);
+        if (raw != null) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) _user = Map<String, dynamic>.from(decoded);
+        }
+      }
     } catch (_) {
       // 静默
     }

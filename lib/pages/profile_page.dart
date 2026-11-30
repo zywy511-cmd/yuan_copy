@@ -3,7 +3,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/copy_api.dart';
 import '../theme/copy_theme.dart';
+import '../state/auth.dart';
 import '../utils/last_viewed.dart';
+import 'login_page.dart';
+import 'history_page.dart';
 
 /// 我的：线路状态、版本、清除缓存。
 class ProfilePage extends StatefulWidget {
@@ -91,43 +94,93 @@ class _ProfilePageState extends State<ProfilePage> {
       appBar: AppBar(title: const Text('我的')),
       body: ListView(
         children: [
-          Container(
-            margin: const EdgeInsets.all(CopyStyle.hPad),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: CopyStyle.sectionBg(context),
-              borderRadius: BorderRadius.circular(CopyStyle.cardRadius),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: CopyStyle.brand,
-                  child: const Icon(Icons.person, color: Colors.white),
+          AnimatedBuilder(
+            animation: Auth.instance,
+            builder: (context, _) {
+              final auth = Auth.instance;
+              return Container(
+                margin: const EdgeInsets.all(CopyStyle.hPad),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: CopyStyle.sectionBg(context),
+                  borderRadius: BorderRadius.circular(CopyStyle.cardRadius),
                 ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Text(
-                      '未登錄',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: CopyStyle.titleColor(context),
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor: CopyStyle.brand,
+                      backgroundImage: auth.loggedIn && auth.avatar.isNotEmpty
+                          ? NetworkImage(auth.avatar)
+                          : null,
+                      child: auth.loggedIn && auth.avatar.isNotEmpty
+                          ? null
+                          : const Icon(Icons.person, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            auth.loggedIn
+                                ? (auth.userName.isNotEmpty ? auth.userName : '已登錄')
+                                : '未登錄',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: CopyStyle.titleColor(context),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            auth.loggedIn ? '已同步書架收藏' : '登錄後才能收藏漫畫',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CopyStyle.subColor(context),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '登錄能力暂未接入，当前为只读模式',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CopyStyle.subColor(context),
+                    if (auth.loggedIn)
+                      TextButton(
+                        onPressed: () async {
+                          await Auth.instance.logout();
+                          if (!mounted) return;
+                          setState(() {});
+                        },
+                        child: const Text('退出', style: TextStyle(fontSize: 12)),
+                      )
+                    else
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: CopyStyle.brand,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const LoginPage()),
+                          );
+                          if (!mounted) return;
+                          setState(() {});
+                        },
+                        child: const Text('登錄 / 註冊'),
                       ),
-                    ),
                   ],
                 ),
-              ],
+              );
+            },
+          ),
+          _tile(
+            context,
+            icon: Icons.history,
+            title: '浏覽記錄',
+            subtitle: '看過的漫畫與讀到哪一話',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const HistoryPage()),
             ),
           ),
           _tile(
@@ -148,7 +201,7 @@ class _ProfilePageState extends State<ProfilePage> {
             context,
             icon: Icons.dns_outlined,
             title: '固定線路',
-            subtitle: '目前自動選擇，可手動釘住某一條',
+            subtitle: '手動選擇，當前 ${CopyApi.instance.host}',
             onTap: _pickHost,
           ),
           _tile(

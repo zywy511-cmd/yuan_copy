@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
+import '../utils/history.dart';
 import '../widgets/comments_sheet.dart';
 
 /// 阅读器：纵向长图 + 点按切换工具栏 + 上下章切换。
@@ -56,6 +57,11 @@ class _ReaderPageState extends State<ReaderPage> {
         _name = detail.name.isNotEmpty ? detail.name : _name;
         _loading = false;
       });
+      HistoryStore.updateChapter(
+        pathWord: widget.pathWord,
+        comicName: widget.comicName,
+        chapterName: _name,
+      );
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } catch (e) {
       if (!mounted) return;

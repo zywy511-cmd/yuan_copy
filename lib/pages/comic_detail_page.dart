@@ -6,9 +6,12 @@ import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
+import '../state/auth.dart';
+import '../utils/history.dart';
 import '../utils/last_viewed.dart';
 import '../widgets/comments_sheet.dart';
 import '../widgets/copy_widgets.dart';
+import 'login_page.dart';
 import 'reader_page.dart';
 
 /// 漫画详情页：大图头图 + 基本信息 + 开始阅读 + 章节列表（可切换正序/倒序）。
@@ -75,6 +78,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     }
 
     if (!mounted) return;
+    final resolved = comic ?? _comic;
+    if (resolved != null) {
+      HistoryStore.touch(
+        pathWord: widget.pathWord,
+        name: resolved.name,
+        cover: resolved.cover,
+      );
+    }
     setState(() {
       _comic = comic ?? _comic;
       _chapters = chapterData?.list ?? const [];
@@ -152,7 +163,15 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             onPressed: _comic == null
                 ? null
                 : () async {
+                    final navigator = Navigator.of(context);
                     final messenger = ScaffoldMessenger.of(context);
+                    // 收藏需要登录：未登录先引导去登录
+                    if (!Auth.instance.loggedIn) {
+                      final ok = await navigator.push<bool>(
+                        MaterialPageRoute(builder: (_) => const LoginPage()),
+                      );
+                      if (ok != true || !mounted) return;
+                    }
                     final now = await Favorites.toggle(_comic!);
                     if (!mounted) return;
                     setState(() => _fav = now);
@@ -245,6 +264,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Widget _buildContent(Comic comic) {
     final width = MediaQuery.of(context).size.width;
+    final comicUuid = comic.uuid ?? '';
     final headerHeight = math.min(width * 0.6, 240.0);
 
     return CustomScrollView(
@@ -506,21 +526,38 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         SliverToBoxAdapter(
           child: Container(
             color: CopyStyle.sectionBg(context),
-            child: CopyCommentList(
-              shrinkWrap: true,
-              emptyText: '還沒有評論',
-              loader: (limit, offset) async {
-                final page = await _api.comicComments(
-                  _comic?.uuid ?? '',
-                  limit: limit,
-                  offset: offset,
-                );
-                if (_commentCount != page.total && mounted) {
-                  setState(() => _commentCount = page.total);
-                }
-                return page;
-              },
-            ),
+            // 评论必须等详情回来、拿到 comic uuid 之后才能请求：
+            // 之前列表在首帧就拿空 uuid 发了请求，结果首次always失败，得手动点重试才行。
+            child: comicUuid.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: CopyStyle.subColor(context),
+                        ),
+                      ),
+                    ),
+                  )
+                : CopyCommentList(
+                    key: ValueKey('comic-comments-$comicUuid'),
+                    shrinkWrap: true,
+                    emptyText: '還沒有評論',
+                    loader: (limit, offset) async {
+                      final page = await _api.comicComments(
+                        comicUuid,
+                        limit: limit,
+                        offset: offset,
+                      );
+                      if (_commentCount != page.total && mounted) {
+                        setState(() => _commentCount = page.total);
+                      }
+                      return page;
+                    },
+                  ),
           ),
         ),
         SliverToBoxAdapter(
