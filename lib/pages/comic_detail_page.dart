@@ -742,7 +742,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (kOfflineCacheEnabled) _buildDownloadButton(),
+                    if (kOfflineCacheEnabled && kOfflineDownloadEntryVisible)
+                      _buildDownloadButton(),
                     const SizedBox(width: 8),
                     SizedBox(
                       height: 40,
