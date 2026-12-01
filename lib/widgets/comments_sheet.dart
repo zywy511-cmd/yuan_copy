@@ -314,7 +314,12 @@ Future<void> showChapterCommentsSheet(
     ),
     builder: (ctx) {
       final listKey = GlobalKey<CopyCommentListState>();
-      final height = MediaQuery.of(ctx).size.height * 0.62;
+      // 键盘弹出时把弹层整体抬到键盘上方，不然输入框会被键盘盖住
+      final insets = MediaQuery.viewInsetsOf(ctx).bottom;
+      final screen = MediaQuery.of(ctx).size.height;
+      final height = insets > 0
+          ? screen - MediaQuery.paddingOf(ctx).top - 12
+          : screen * 0.62;
       return SizedBox(
         height: height,
         child: Column(
@@ -399,8 +404,12 @@ Future<void> showComicCommentsSheet(
     ),
     builder: (ctx) {
       final listKey = GlobalKey<CopyCommentListState>();
+      final insets = MediaQuery.viewInsetsOf(ctx).bottom;
+      final screen = MediaQuery.of(ctx).size.height;
       return SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.66,
+        height: insets > 0
+            ? screen - MediaQuery.paddingOf(ctx).top - 12
+            : screen * 0.66,
         child: Column(
           children: [
             const SizedBox(height: 10),
@@ -511,12 +520,14 @@ class _CommentComposerState extends State<_CommentComposer> {
 
   @override
   Widget build(BuildContext context) {
+    final insets = MediaQuery.viewInsetsOf(context).bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(
         12,
         8,
         12,
-        MediaQuery.of(context).padding.bottom + 8,
+        // 键盘弹出时让它自己顶上来，收起来才用安全区底部
+        insets > 0 ? insets : MediaQuery.paddingOf(context).bottom + 8,
       ),
       decoration: BoxDecoration(
         color: CopyStyle.sectionBg(context),
@@ -561,6 +572,7 @@ class _CommentComposerState extends State<_CommentComposer> {
                   maxLines: 4,
                   maxLength: 200,
                   textInputAction: TextInputAction.send,
+                  scrollPadding: const EdgeInsets.only(bottom: 140),
                   onSubmitted: (_) => _send(),
                   style: const TextStyle(fontSize: 13),
                   decoration: InputDecoration(
