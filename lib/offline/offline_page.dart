@@ -1,6 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/copy_theme.dart';
+import '../pages/reader_page.dart';
 import '../widgets/copy_widgets.dart';
 import 'offline_store.dart';
 
@@ -108,6 +110,17 @@ class _OfflinePageState extends State<OfflinePage> {
               ),
             ),
           ),
+          if (_store.tasks.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                _store.paused ? _store.resume() : _store.pause();
+              },
+              child: Text(
+                _store.paused ? '繼續緩存' : '暫停緩存',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
           if (count > 0)
             TextButton(
               onPressed: _confirmClearAll,
@@ -293,6 +306,19 @@ class _OfflinePageState extends State<OfflinePage> {
                   final chapter = chapters[i];
                   return ListTile(
                     dense: true,
+                    onTap: () {
+                      Navigator.of(ctx).maybePop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ReaderPage(
+                            pathWord: comic.pathWord,
+                            chapterUuid: chapter.uuid,
+                            chapterName: chapter.name,
+                            comicName: comic.name,
+                          ),
+                        ),
+                      );
+                    },
                     title: Text(
                       chapter.name,
                       style: const TextStyle(fontSize: 13),

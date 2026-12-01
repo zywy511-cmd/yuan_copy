@@ -169,6 +169,7 @@ class OfflineStore extends ChangeNotifier {
   Directory? _root;
   bool _init = false;
   bool _running = false;
+  bool _paused = false;
   OfflineTask? _active;
   Dio? _dio;
 
@@ -187,6 +188,23 @@ class OfflineStore extends ChangeNotifier {
   ];
 
   bool get busy => _active != null || _queue.isNotEmpty;
+
+  bool get paused => _paused;
+
+  /// 暂停：正在下的那一话会下完，后面的排队任务停住。
+  void pause() {
+    if (_paused) return;
+    _paused = true;
+    notifyListeners();
+  }
+
+  /// 继续缓存
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    notifyListeners();
+    _pump();
+  }
 
   OfflineBatch? batchOf(String pathWord) => _batches[pathWord];
 
@@ -397,6 +415,7 @@ class OfflineStore extends ChangeNotifier {
     if (_running) return;
     _running = true;
     while (_queue.isNotEmpty) {
+      if (_paused) break;
       final task = _queue.removeAt(0);
       if (isDownloaded(task.pathWord, task.chapterUuid)) {
         _queued.remove(task.key);

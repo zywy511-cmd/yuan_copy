@@ -72,6 +72,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   String _lastUpdate = '';
   bool _ascending = true;
   bool _fav = false;
+  /// 章节多选缓存模式：点「下載」→ 選「下載選中」后进入，格子上出现勾选框。
+  bool _selecting = false;
+  final Set<String> _selected = {};
 
   @override
   void initState() {
@@ -114,7 +117,13 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final batch = store.batchOf(widget.pathWord);
     final progress = batch?.progress ?? 0;
 
-    final Widget icon = allDone
+    final Widget icon = _selecting
+        ? Icon(
+            Icons.checklist,
+            size: 18,
+            color: CopyStyle.brand,
+          )
+        : allDone
         ? const Icon(Icons.offline_pin, size: 18, color: CopyStyle.brand)
         : batch != null && !batch.finished
         ? SizedBox(
@@ -152,7 +161,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     return SizedBox(
       height: 40,
       child: OutlinedButton(
-        onPressed: chapters.isEmpty ? null : _toggleDownload,
+        onPressed: chapters.isEmpty
+            ? null
+            : (_selecting ? _confirmSelection : _showDownloadSheet),
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           foregroundColor: CopyStyle.brand,
@@ -166,31 +177,191 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
-  /// 点一下 = 把这一本全部加入缓存；下载中再点 = 取消还没开始的部分。
-  void _toggleDownload() {
-    final store = OfflineStore.instance;
+  /// 点「下載」先给两个选择：全部緩存 / 下載選中。
+  Future<void> _showDownloadSheet() async {
     final comic = _comic;
     if (comic == null) return;
-    final batch = store.batchOf(widget.pathWord);
-    if (batch != null && !batch.finished) {
-      store.cancelPending(widget.pathWord);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已取消還在下載中的任務')),
-      );
-      return;
-    }
+    final store = OfflineStore.instance;
     final pending = _chapters
         .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
-        .toList();
-    if (pending.isEmpty) {
+        .length;
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: CopyStyle.sectionBg(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.download_for_offline_outlined),
+              title: const Text('全部緩存', style: TextStyle(fontSize: 14)),
+              subtitle: Text(
+                '把還沒緩存的 $pending 話全部下載',
+                style: const TextStyle(fontSize: 11),
+              ),
+              onTap: () => Navigator.of(ctx).pop('all'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.checklist),
+              title: const Text('下載選中', style: TextStyle(fontSize: 14)),
+              subtitle: const Text(
+                '先勾選要緩存的章節，再開始下載',
+                style: TextStyle(fontSize: 11),
+              ),
+              onTap: () => Navigator.of(ctx).pop('pick'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'all') {
+      if (pending == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('全部章節都已緩存')),
+        );
+        return;
+      }
+      store.enqueue(
+        comic,
+        _chapters
+            .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
+            .toList(),
+      );
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('全部章節都已緩存')),
+        SnackBar(content: Text('已加入緩存：$pending 話')),
+      );
+    } else if (choice == 'pick') {
+      setState(() {
+        _selecting = true;
+        _selected
+          ..clear()
+          ..addAll(
+            _chapters
+                .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
+                .map((c) => c.uuid),
+          );
+      });
+    }
+  }
+
+  void _confirmSelection() {
+    final comic = _comic;
+    if (comic == null) return;
+    final store = OfflineStore.instance;
+    final picked = _chapters
+        .where(
+          (c) =>
+              _selected.contains(c.uuid) &&
+              !store.isDownloaded(widget.pathWord, c.uuid),
+        )
+        .toList();
+    if (picked.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('選中的章節都已經緩存過了')),
       );
       return;
     }
-    store.enqueue(comic, pending);
+    store.enqueue(comic, picked);
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已加入緩存：${pending.length} 話')),
+      SnackBar(content: Text('開始緩存：${picked.length} 話')),
+    );
+  }
+
+  /// 多选缓存时贴在列表底部的操作条。
+  Widget _selectionBar(BuildContext context) {
+    final store = OfflineStore.instance;
+    final selectable = _chapters
+        .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
+        .length;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        12,
+        CopyStyle.hPad,
+        0,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: CopyStyle.sectionBg(context),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: CopyStyle.dividerColor(context)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            '已選 ${_selected.length} 話',
+            style: TextStyle(
+              fontSize: 12,
+              color: CopyStyle.titleColor(context),
+            ),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                if (_selected.length == selectable) {
+                  _selected.clear();
+                } else {
+                  _selected
+                    ..clear()
+                    ..addAll(
+                      _chapters
+                          .where(
+                            (c) =>
+                                !store.isDownloaded(widget.pathWord, c.uuid),
+                          )
+                          .map((c) => c.uuid),
+                    );
+                }
+              });
+            },
+            child: Text(
+              _selected.length == selectable ? '全不選' : '全選',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          TextButton(
+            onPressed: () => setState(() {
+              _selecting = false;
+              _selected.clear();
+            }),
+            child: Text(
+              '取消',
+              style: TextStyle(
+                fontSize: 12,
+                color: CopyStyle.subColor(context),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          FilledButton(
+            onPressed: _confirmSelection,
+            style: FilledButton.styleFrom(
+              backgroundColor: CopyStyle.brand,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+              visualDensity: VisualDensity.compact,
+            ),
+            child: Text(
+              '開始緩存',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -723,26 +894,43 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     final read = _readChapterUuid.isNotEmpty &&
                         (source.uuid == _readChapterUuid ||
                             source.name == _readChapterName);
+                    final picked = _selected.contains(source.uuid);
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => _openChapter(source),
-                      onLongPress: () {
-                        final comic = _comic;
-                        if (comic == null) return;
-                        OfflineStore.instance.enqueue(comic, [source]);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('開始緩存：${source.name}')),
-                        );
+                      onTap: () {
+                        if (_selecting) {
+                          setState(() {
+                            picked
+                                ? _selected.remove(source.uuid)
+                                : _selected.add(source.uuid);
+                          });
+                          return;
+                        }
+                        _openChapter(source);
                       },
+                      onLongPress: _selecting
+                          ? null
+                          : () {
+                              final comic = _comic;
+                              if (comic == null) return;
+                              OfflineStore.instance.enqueue(comic, [source]);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('開始緩存：${source.name}'),
+                                ),
+                              );
+                            },
                       child: Container(
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         decoration: BoxDecoration(
-                          color: read
+                          color: picked
+                              ? CopyStyle.brand.withValues(alpha: 0.22)
+                              : read
                               ? CopyStyle.brand.withValues(alpha: 0.16)
                               : CopyStyle.chipBg(context),
                           borderRadius: BorderRadius.circular(4),
-                          border: read
+                          border: (read || picked)
                               ? Border.all(
                                   color: CopyStyle.brand.withValues(alpha: 0.7),
                                   width: 1,
@@ -769,7 +957,18 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                               ),
                             ),
                             if (kOfflineCacheEnabled)
-                              _chapterOfflineMark(source.uuid),
+                              _selecting
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(left: 2),
+                                      child: Icon(
+                                        picked
+                                            ? Icons.check_circle
+                                            : Icons.radio_button_unchecked,
+                                        size: 11,
+                                        color: CopyStyle.brand,
+                                      ),
+                                    )
+                                  : _chapterOfflineMark(source.uuid),
                           ],
                         ),
                       ),
@@ -777,6 +976,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   }, childCount: _chapters.length),
                 ),
         ),
+        if (_selecting)
+          SliverToBoxAdapter(child: _selectionBar(context)),
         SliverToBoxAdapter(
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),
         ),
