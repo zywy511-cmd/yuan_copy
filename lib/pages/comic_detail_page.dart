@@ -273,16 +273,17 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
-  /// 多选缓存时贴在列表底部的操作条。
-  Widget _selectionBar(BuildContext context) {
+  /// 多选缓存时贴在章节列表上方的操作条。
+  Widget _selectionBar(BuildContext context, {Key? key}) {
     final store = OfflineStore.instance;
     final selectable = _chapters
         .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
         .length;
     return Container(
+      key: key,
       margin: const EdgeInsets.fromLTRB(
         CopyStyle.hPad,
-        12,
+        CopyStyle.gridGap,
         CopyStyle.hPad,
         0,
       ),
@@ -770,6 +771,24 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           ),
         ),
         SliverToBoxAdapter(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeIn,
+            transitionBuilder: (child, animation) => SizeTransition(
+              sizeFactor: animation,
+              alignment: Alignment.topCenter,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: _selecting
+                ? _selectionBar(context, key: const ValueKey('selected'))
+                : const SizedBox(
+                    key: ValueKey('idle'),
+                    width: double.infinity,
+                  ),
+          ),
+        ),
+        SliverToBoxAdapter(
           child: Container(
             color: CopyStyle.sectionBg(context),
             margin: const EdgeInsets.only(top: CopyStyle.gridGap),
@@ -931,8 +950,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   }, childCount: _chapters.length),
                 ),
         ),
-        if (_selecting)
-          SliverToBoxAdapter(child: _selectionBar(context)),
         SliverToBoxAdapter(
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),
         ),
