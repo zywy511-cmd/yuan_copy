@@ -35,17 +35,31 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   Comic? _comic;
   List<Chapter> _chapters = const [];
 
-  /// 「最後更新」：取章节列表里最新一話的时间；章节没拿到就退回详情接口的 `datetime_updated`。
-  String get _updateText {
-    if (_chapters.isNotEmpty) {
-      var newest = '';
-      for (final c in _chapters) {
-        final d = copyFormatDate(c.datetimeCreated);
-        if (d.isNotEmpty && d.compareTo(newest) > 0) newest = d;
+  String get _updateText => _lastUpdate;
+
+  /// 章节接口默认按 index 正序，首页拿到的是**最早**的几话，
+  /// 所以最近更新时间要单独去拉最后一页，取其中最大的 `datetime_created`。
+  Future<void> _loadLastUpdate(({List<Chapter> list, int total})? chapterData) async {
+    var newest = copyFormatDate(_comic?.datetimeUpdated);
+    try {
+      final total = chapterData?.total ?? 0;
+      if (total > 0) {
+        final tail = await _api.chapters(
+          widget.pathWord,
+          limit: 3,
+          offset: total >= 3 ? total - 3 : 0,
+        );
+        for (final c in tail.list) {
+          final d = copyFormatDate(c.datetimeCreated);
+          if (d.isNotEmpty && d.compareTo(newest) > 0) newest = d;
+        }
       }
-      if (newest.isNotEmpty) return newest;
+    } catch (_) {
+      // 拿不到就用详情里的更新时间兜底
     }
-    return copyFormatDate(_comic?.datetimeUpdated);
+    if (mounted && newest.isNotEmpty && newest != _lastUpdate) {
+      setState(() => _lastUpdate = newest);
+    }
   }
   bool _loading = true;
   Object? _error;
@@ -53,6 +67,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   int _commentCount = 0;
   String _readChapterUuid = ''; // 上次读到的章节，章节列表里高亮
   String _readChapterName = '';
+  /// 最近更新日期：取最新一話的发布时间，拿不到再退回详情接口的 `datetime_updated`。
+  String _lastUpdate = '';
   bool _ascending = true;
   bool _fav = false;
 
@@ -126,6 +142,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       _error = (comic == null && _comic == null) ? (detailError ?? '详情加载失败') : null;
       _loading = false;
     });
+    _loadLastUpdate(chapterData);
   }
 
   /// 拉一次评论总数，只用于「評論 N」按钮上的数字。

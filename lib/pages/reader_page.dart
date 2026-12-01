@@ -68,9 +68,10 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _chromeVisible = true;
   bool _appending = false;
 
-  /// 阅读进度：记录每张图在滚动坐标里的起点，用来算「第几张 / 共几张」。
+  /// 阅读进度：用每张图的 GlobalKey 量出它在屏幕上的位置，
+  /// 取「当前屏幕上可见的这几张」的中间那张作为当前页（跟 Breeze 的 ListViewObserver 一致），
+  /// 再按两话之间的隔断行切分，得出「第几张 / 这一话共几张」。
   final Map<int, GlobalKey> _pageKeys = {};
-  final Map<int, double> _pageOffsets = {};
   int _pageIndex = 0;
   bool _syncScheduled = false;
   bool _appendFailed = false;
@@ -103,45 +104,33 @@ class _ReaderPageState extends State<ReaderPage> {
     if (!mounted || _pages.isEmpty) return;
 
     if (!_scroll.hasClients) return;
-    // 视口顶边在屏幕上的位置：图片当前顶边相对它的偏移 + 当前滚动量 = 这张图的起始偏移
     final viewport =
         _scroll.position.context.storageContext.findRenderObject();
-    if (viewport is! RenderBox) return;
+    if (viewport is! RenderBox || viewport.size.height <= 0) return;
 
-    // 量出已经建出来的每张图在滚动坐标里的起点
+    // 找出所有正在屏幕里露出来的图
+    final visible = <int>[];
     for (final entry in _pageKeys.entries) {
+      if (entry.key >= _pages.length) continue;
+      if (_pages[entry.key].isDivider) continue;
       final ctx = entry.value.currentContext;
       if (ctx == null) continue;
       final box = ctx.findRenderObject();
       if (box is! RenderBox || !box.hasSize) continue;
       try {
-        final dy = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-        _pageOffsets[entry.key] = _scroll.offset + dy;
+        final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+        final bottom = top + box.size.height;
+        if (bottom > 0 && top < viewport.size.height) visible.add(entry.key);
       } catch (_) {
         // 不在可滚动视口里就跳过
       }
     }
+    if (visible.isEmpty) return;
+    visible.sort();
 
-    final pixels = _scroll.offset;
-    var best = -1;
-    var bestOffset = double.negativeInfinity;
-    _pageOffsets.forEach((index, offset) {
-      if (offset <= pixels + 1 && offset >= bestOffset) {
-        best = index;
-        bestOffset = offset;
-      }
-    });
-    if (best < 0 && _pageOffsets.isNotEmpty) {
-      best = _pageOffsets.entries
-          .reduce((a, b) => a.value <= b.value ? a : b)
-          .key;
-    }
-    if (best < 0) return;
-    // 正好落在两话之间的隔断行上，就顺延到下一张图
-    if (best < _pages.length && _pages[best].isDivider) best += 1;
-    if (best >= _pages.length) best = _pages.length - 1;
-
-    if (best != _pageIndex) setState(() => _pageIndex = best);
+    // 取可见几张里居中的那张（长图阅读时人眼看的是屏幕中间那一页）
+    final middle = visible[visible.length ~/ 2];
+    if (middle != _pageIndex) setState(() => _pageIndex = middle);
   }
 
   /// 解码宽度：够屏幕用就行，别按原始尺寸解码长图。
@@ -182,7 +171,6 @@ class _ReaderPageState extends State<ReaderPage> {
       _pages.clear();
       _shownChapterUuid = null;
       _pageIndex = 0;
-      _pageOffsets.clear();
       _pageKeys.clear();
     });
     try {
