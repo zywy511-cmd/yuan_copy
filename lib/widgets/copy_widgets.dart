@@ -56,6 +56,19 @@ String copyFormatPopular(int n) {
   return '$n';
 }
 
+/// 把接口里的时间戳变成「YYYY-MM-DD」：
+/// 详情接口给的是 `2026-11-30` 这种日期字符串，章节给的是秒级 epoch，两种都兼容。
+String copyFormatDate(String? raw) {
+  final v = (raw ?? '').trim();
+  if (v.isEmpty) return '';
+  if (RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(v)) return v.substring(0, 10);
+  final epoch = int.tryParse(v);
+  if (epoch == null || epoch <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+}
+
 /// 首页/列表通用漫画卡片（封面 + 标题 + 作者 + 热度）。
 class CopyComicTile extends StatelessWidget {
   const CopyComicTile({

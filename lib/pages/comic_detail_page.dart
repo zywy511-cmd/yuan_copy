@@ -34,6 +34,19 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   Comic? _comic;
   List<Chapter> _chapters = const [];
+
+  /// 「最後更新」：取章节列表里最新一話的时间；章节没拿到就退回详情接口的 `datetime_updated`。
+  String get _updateText {
+    if (_chapters.isNotEmpty) {
+      var newest = '';
+      for (final c in _chapters) {
+        final d = copyFormatDate(c.datetimeCreated);
+        if (d.isNotEmpty && d.compareTo(newest) > 0) newest = d;
+      }
+      if (newest.isNotEmpty) return newest;
+    }
+    return copyFormatDate(_comic?.datetimeUpdated);
+  }
   bool _loading = true;
   Object? _error;
   Object? _chapterError;
@@ -365,6 +378,16 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                               ],
                             ],
                           ),
+                          if (_updateText.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '最後更新：$_updateText',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.white.withValues(alpha: 0.75),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
