@@ -8,6 +8,7 @@ import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
 import '../widgets/copy_route.dart';
 import '../widgets/copy_widgets.dart';
+import '../widgets/load_more_listener.dart';
 import 'comic_detail_page.dart';
 import 'comic_list_page.dart';
 import 'search_page.dart';
@@ -332,16 +333,10 @@ class _HomePageState extends State<HomePage> {
         children: const [CopyEmptyHint(text: '暂无新上架数据')],
       );
     }
-    return NotificationListener<OverscrollNotification>(
+    return LoadMoreListener(
       // 滑到底再往上带一下 = 点一次「載入更多」
-      onNotification: (n) {
-        if (n.overscroll > 0 &&
-            !_newestLoading &&
-            _newest.length < _newestTotal) {
-          _loadNewest(more: true);
-        }
-        return false;
-      },
+      enabled: !_newestLoading && _newest.length < _newestTotal,
+      onLoadMore: () => _loadNewest(more: true),
       child: CustomScrollView(
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),

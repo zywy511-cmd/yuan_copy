@@ -9,8 +9,10 @@ import '../widgets/comments_sheet.dart';
 
 /// 阅读器：纵向长图、点按切换工具栏、章节连续阅读（滚到末尾自动接下一话）。
 ///
-/// 加载方式回到最朴素的懒加载：`ListView.builder` + `CachedNetworkImage` 按需构建、
-/// 按需下载（不做事先预热）。章节仍然会自动接续，接上来的部分同样按需加载。
+/// 加载方式：`ListView.builder` + `CachedNetworkImage` 懒加载，另加一层「轻度近邻预取」——
+/// 只对当前页后面 3 张图做预取，并发 2、单图 8 秒超时、失败静默丢弃，
+/// 任何一张卡住都不会堵住后面的队列（这是之前 10 张预热 + 并发 4 卡死的直接原因）。
+/// 同时给所有图限了 `memCacheWidth`，避免长图按原始尺寸解码拖慢滑动。
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -53,6 +55,7 @@ class _LoadedChapter {
 class _ReaderPageState extends State<ReaderPage> {
   final _api = CopyApi.instance;
   final _scroll = ScrollController();
+  final _prefetch = _PrefetchQueue(concurrent: 2);
 
   final List<_LoadedChapter> _chapters = [];
   final List<_Page> _pages = [];
@@ -75,8 +78,29 @@ class _ReaderPageState extends State<ReaderPage> {
     _open(_uuid);
   }
 
+  /// 解码宽度：够屏幕用就行，别按原始尺寸解码长图。
+  int get _memWidth {
+    final ratio = MediaQuery.of(context).devicePixelRatio;
+    final w = (MediaQuery.of(context).size.width * ratio).round();
+    return w.clamp(320, 1080);
+  }
+
+  /// 预取一张图（走 CachedNetworkImage 同一个缓存，解码宽度和显示一致）。
+  Future<void> _prefetchOne(String url) async {
+    if (!mounted) return;
+    try {
+      await precacheImage(
+        CachedNetworkImageProvider(url, maxWidth: _memWidth),
+        context,
+      ).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // 预取失败无所谓，真正滚到时 CachedNetworkImage 会自己再请求
+    }
+  }
+
   @override
   void dispose() {
+    _prefetch.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -137,8 +161,16 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// 读得越往下，预热窗口也往后走。
+  /// 读得越往下，后面的近邻预取也往后走。
   void _onItemBuilt(int index) {
+    // 只对当前页后面 3 张做预取（跳过隔断行）
+    final urls = <String>[];
+    for (var j = index + 1; j <= index + 3 && j < _pages.length; j++) {
+      final p = _pages[j];
+      if (!p.isDivider) urls.add(p.url);
+    }
+    _prefetch.addAll(urls, _prefetchOne);
+
     if (index < _pages.length) {
       final ch = _chapters[_pages[index].chapterIndex];
       // itemBuilder 在 build 期间被调用，这里不能直接 setState，推到下一帧
@@ -235,6 +267,8 @@ class _ReaderPageState extends State<ReaderPage> {
                         imageUrl: page.url,
                         fit: BoxFit.fitWidth,
                         width: double.infinity,
+                        // 长图别按原始尺寸解码，省内存也省解码时间
+                        memCacheWidth: _memWidth,
                         fadeInDuration: const Duration(milliseconds: 120),
                         placeholder: (_, _) => const SizedBox(
                           height: 300,
@@ -521,5 +555,41 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
+  }
+}
+
+/// 近邻预取队列：并发 2、单任务超时由调用方控制，失败不影响队列。
+class _PrefetchQueue {
+  _PrefetchQueue({this.concurrent = 2});
+
+  final int concurrent;
+  final _queue = <String>[];
+  final _known = <String>{};
+  int _active = 0;
+  bool _disposed = false;
+
+  void dispose() {
+    _disposed = true;
+    _queue.clear();
+  }
+
+  void addAll(Iterable<String> urls, Future<void> Function(String) fetch) {
+    if (_disposed) return;
+    for (final u in urls) {
+      if (u.isEmpty || !_known.add(u)) continue;
+      _queue.add(u);
+    }
+    _pump(fetch);
+  }
+
+  void _pump(Future<void> Function(String) fetch) {
+    while (!_disposed && _active < concurrent && _queue.isNotEmpty) {
+      final url = _queue.removeAt(0);
+      _active++;
+      fetch(url).whenComplete(() {
+        _active--;
+        if (!_disposed) _pump(fetch);
+      });
+    }
   }
 }

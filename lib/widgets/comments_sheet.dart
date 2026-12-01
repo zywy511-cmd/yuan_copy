@@ -6,6 +6,7 @@ import '../api/copy_models.dart';
 import '../pages/login_page.dart';
 import '../state/auth.dart';
 import '../theme/copy_theme.dart';
+import 'load_more_listener.dart';
 
 /// 评论列表：懒加载 + 分页 + 空/错状态，章节吐槽和漫画评论共用。
 class CopyCommentList extends StatefulWidget {
@@ -351,11 +352,8 @@ Future<void> showChapterCommentsSheet(
               ),
             ),
             Expanded(
-              child: NotificationListener<OverscrollNotification>(
-                onNotification: (n) {
-                  if (n.overscroll > 0) listKey.currentState?.loadMore();
-                  return false;
-                },
+              child: LoadMoreListener(
+                onLoadMore: () => listKey.currentState?.loadMore(),
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
@@ -438,11 +436,8 @@ Future<void> showComicCommentsSheet(
               ),
             ),
             Expanded(
-              child: NotificationListener<OverscrollNotification>(
-                onNotification: (n) {
-                  if (n.overscroll > 0) listKey.currentState?.loadMore();
-                  return false;
-                },
+              child: LoadMoreListener(
+                onLoadMore: () => listKey.currentState?.loadMore(),
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),

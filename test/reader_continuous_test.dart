@@ -54,5 +54,8 @@ void main() {
     // 内容不多时会立刻预接下一话
     await tester.pump(const Duration(milliseconds: 300));
     expect(api.chapterCalls, 2);
+
+    // 预取有 8 秒超时定时器，跑完假时钟再结束，避免 pending timer 报错
+    await tester.pump(const Duration(seconds: 9));
   });
 }
