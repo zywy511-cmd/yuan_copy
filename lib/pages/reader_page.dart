@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
+
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
@@ -66,6 +67,12 @@ class _ReaderPageState extends State<ReaderPage> {
   Object? _error;
   bool _chromeVisible = true;
   bool _appending = false;
+
+  /// 阅读进度：记录每张图在滚动坐标里的起点，用来算「第几张 / 共几张」。
+  final Map<int, GlobalKey> _pageKeys = {};
+  final Map<int, double> _pageOffsets = {};
+  int _pageIndex = 0;
+  bool _syncScheduled = false;
   bool _appendFailed = false;
   String? _shownChapterUuid;
 
@@ -75,7 +82,66 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_scheduleProgress);
     _open(_uuid);
+  }
+
+  GlobalKey _pageKey(int index) =>
+      _pageKeys.putIfAbsent(index, () => GlobalKey());
+
+  /// 滚动时按帧节流地量一次位置，只在「第几张」真的变了才重建。
+  void _scheduleProgress() {
+    if (_syncScheduled) return;
+    _syncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      _measureProgress();
+    });
+  }
+
+  void _measureProgress() {
+    if (!mounted || _pages.isEmpty) return;
+
+    if (!_scroll.hasClients) return;
+    // 视口顶边在屏幕上的位置：图片当前顶边相对它的偏移 + 当前滚动量 = 这张图的起始偏移
+    final viewport =
+        _scroll.position.context.storageContext.findRenderObject();
+    if (viewport is! RenderBox) return;
+
+    // 量出已经建出来的每张图在滚动坐标里的起点
+    for (final entry in _pageKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      try {
+        final dy = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+        _pageOffsets[entry.key] = _scroll.offset + dy;
+      } catch (_) {
+        // 不在可滚动视口里就跳过
+      }
+    }
+
+    final pixels = _scroll.offset;
+    var best = -1;
+    var bestOffset = double.negativeInfinity;
+    _pageOffsets.forEach((index, offset) {
+      if (offset <= pixels + 1 && offset >= bestOffset) {
+        best = index;
+        bestOffset = offset;
+      }
+    });
+    if (best < 0 && _pageOffsets.isNotEmpty) {
+      best = _pageOffsets.entries
+          .reduce((a, b) => a.value <= b.value ? a : b)
+          .key;
+    }
+    if (best < 0) return;
+    // 正好落在两话之间的隔断行上，就顺延到下一张图
+    if (best < _pages.length && _pages[best].isDivider) best += 1;
+    if (best >= _pages.length) best = _pages.length - 1;
+
+    if (best != _pageIndex) setState(() => _pageIndex = best);
   }
 
   /// 解码宽度：够屏幕用就行，别按原始尺寸解码长图。
@@ -115,6 +181,9 @@ class _ReaderPageState extends State<ReaderPage> {
       _chapters.clear();
       _pages.clear();
       _shownChapterUuid = null;
+      _pageIndex = 0;
+      _pageOffsets.clear();
+      _pageKeys.clear();
     });
     try {
       final detail = await _api.chapter(widget.pathWord, uuid);
@@ -139,6 +208,8 @@ class _ReaderPageState extends State<ReaderPage> {
         chapterUuid: _chapters.last.uuid,
       );
       if (_scroll.hasClients) _scroll.jumpTo(0);
+      _pageIndex = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureProgress());
       _maybeAppendNext();
     } catch (e) {
       if (!mounted) return;
@@ -262,8 +333,15 @@ class _ReaderPageState extends State<ReaderPage> {
                       if (i >= _pages.length) return _buildTail();
                       _onItemBuilt(i);
                       final page = _pages[i];
-                      if (page.isDivider) return _buildChapterDivider(page);
-                      return CachedNetworkImage(
+                      if (page.isDivider) {
+                        return KeyedSubtree(
+                          key: _pageKey(i),
+                          child: _buildChapterDivider(page),
+                        );
+                      }
+                      return KeyedSubtree(
+                        key: _pageKey(i),
+                        child: CachedNetworkImage(
                         imageUrl: page.url,
                         fit: BoxFit.fitWidth,
                         width: double.infinity,
@@ -288,12 +366,14 @@ class _ReaderPageState extends State<ReaderPage> {
                             ),
                           ),
                         ),
+                        ),
                       );
                     },
                   ),
           ),
           if (_chromeVisible) _buildTopBar(),
           if (_chromeVisible) _buildBottomBar(),
+          _buildProgressPill(),
         ],
       ),
     );
@@ -367,6 +447,58 @@ class _ReaderPageState extends State<ReaderPage> {
             child: Container(height: 1, color: Colors.white.withValues(alpha: 0.14)),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 左下角的阅读进度胶囊，例如「16/215」：左边是当前章节内的第几张，右边是这一话总张数。
+  Widget _buildProgressPill() {
+    if (_loading || _error != null || _pages.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    var start = 0;
+    for (var i = _pageIndex; i >= 0 && i < _pages.length; i--) {
+      if (_pages[i].isDivider) {
+        start = i + 1;
+        break;
+      }
+    }
+    var end = _pages.length;
+    for (var i = _pageIndex; i < _pages.length; i++) {
+      if (_pages[i].isDivider) {
+        end = i;
+        break;
+      }
+    }
+    final total = end - start;
+    if (total <= 0) return const SizedBox.shrink();
+    final current = (_pageIndex - start + 1).clamp(1, total);
+
+    return Positioned(
+      left: 14,
+      bottom: _chromeVisible
+          ? 96
+          : MediaQuery.of(context).padding.bottom + 20,
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 160),
+          opacity: _chromeVisible ? 0.85 : 1,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '$current/$total',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
