@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 import '../theme/copy_theme.dart';
+import '../widgets/copy_route.dart';
 import '../widgets/copy_widgets.dart';
 import 'comic_detail_page.dart';
 import 'comic_list_page.dart';
@@ -62,6 +63,8 @@ class _HomePageState extends State<HomePage> {
         _loading = false;
         _error = null;
       });
+      // 首頁内容偏少：顺带拉一批「全新上架」铺在首頁底部
+      if (_newest.isEmpty) _loadNewest();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -192,8 +195,9 @@ class _HomePageState extends State<HomePage> {
             tabIndex: _tab,
             tabTitles: _tabTitles,
             onTabChanged: _onTabChanged,
+            // 搜索页用淡入过渡，别硬推一整页
             onSearchTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SearchPage()),
+              copyFadeRoute(const SearchPage()),
             ),
             onRankTap: () => _onTabChanged(3),
           ),
@@ -262,7 +266,7 @@ class _HomePageState extends State<HomePage> {
           ),
         if (home.recComics.isNotEmpty) ...[
           SliverToBoxAdapter(child: _sectionHeader('漫畫推薦')),
-          _grid(home.recComics.take(9).toList(), 'home-rec'),
+          _grid(home.recComics, 'home-rec'),
           SliverToBoxAdapter(
             child: Container(
               color: CopyStyle.sectionBg(context),
@@ -300,7 +304,11 @@ class _HomePageState extends State<HomePage> {
         ],
         if (home.rankDayComics.isNotEmpty) ...[
           SliverToBoxAdapter(child: _sectionHeader('熱門排行榜')),
-          _grid(home.rankDayComics.take(9).toList(), 'home-rank'),
+          _grid(home.rankDayComics, 'home-rank'),
+        ],
+        if (_newest.isNotEmpty) ...[
+          SliverToBoxAdapter(child: _sectionHeader('新上架')),
+          _grid(_newest.take(9).toList(), 'home-newest'),
         ],
         SliverToBoxAdapter(
           child: SizedBox(
@@ -324,9 +332,21 @@ class _HomePageState extends State<HomePage> {
         children: const [CopyEmptyHint(text: '暂无新上架数据')],
       );
     }
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
+    return NotificationListener<OverscrollNotification>(
+      // 滑到底再往上带一下 = 点一次「載入更多」
+      onNotification: (n) {
+        if (n.overscroll > 0 &&
+            !_newestLoading &&
+            _newest.length < _newestTotal) {
+          _loadNewest(more: true);
+        }
+        return false;
+      },
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
         SliverToBoxAdapter(child: _sectionHeader('全新上架', showMore: false)),
         _grid(_newest, 'newest'),
         SliverToBoxAdapter(
@@ -351,7 +371,8 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
-      ],
+        ],
+      ),
     );
   }
 

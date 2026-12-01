@@ -18,6 +18,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final _api = CopyApi.instance;
   final _controller = TextEditingController();
+  final _focus = FocusNode();
   final _scroll = ScrollController();
 
   final _results = <Comic>[];
@@ -33,6 +34,10 @@ class _SearchPageState extends State<SearchPage> {
     SearchHistory.load().then((v) {
       if (mounted) setState(() => _history = v);
     });
+    // 等页面过渡走完再弹键盘，避免进场动画和键盘同时抢帧导致的卡顿
+    Future.delayed(const Duration(milliseconds: 260), () {
+      if (mounted) _focus.requestFocus();
+    });
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
       if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
@@ -44,6 +49,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -108,7 +114,7 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(
                 child: TextField(
                   controller: _controller,
-                  autofocus: true,
+                  focusNode: _focus,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _search(),
                   style: const TextStyle(fontSize: 13, color: Colors.black87),

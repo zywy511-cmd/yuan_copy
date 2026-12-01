@@ -50,6 +50,9 @@ class CopyCommentListState extends State<CopyCommentList> {
   /// 外部想重新加载时调用
   Future<void> refresh() => _refresh();
 
+  /// 外部（滑到底上拖）触发的加载更多
+  Future<void> loadMore() => _loadMore();
+
   Future<void> _refresh() async {
     setState(() {
       _loading = true;
@@ -348,7 +351,15 @@ Future<void> showChapterCommentsSheet(
               ),
             ),
             Expanded(
-              child: SingleChildScrollView(
+              child: NotificationListener<OverscrollNotification>(
+                onNotification: (n) {
+                  if (n.overscroll > 0) listKey.currentState?.loadMore();
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
                 child: CopyCommentList(
                   key: listKey,
                   shrinkWrap: true,
@@ -359,6 +370,7 @@ Future<void> showChapterCommentsSheet(
                     offset: offset,
                   ),
                 ),
+              ),
               ),
             ),
             _CommentComposer(
@@ -426,7 +438,15 @@ Future<void> showComicCommentsSheet(
               ),
             ),
             Expanded(
-              child: SingleChildScrollView(
+              child: NotificationListener<OverscrollNotification>(
+                onNotification: (n) {
+                  if (n.overscroll > 0) listKey.currentState?.loadMore();
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
                 child: CopyCommentList(
                   key: listKey,
                   shrinkWrap: true,
@@ -437,6 +457,7 @@ Future<void> showComicCommentsSheet(
                     offset: offset,
                   ),
                 ),
+              ),
               ),
             ),
             _CommentComposer(
