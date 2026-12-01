@@ -26,15 +26,16 @@ class _RootPageState extends State<RootPage> {
       body: Column(
         children: [
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              switchInCurve: Curves.easeOut,
-              switchOutCurve: Curves.easeIn,
-              child: IndexedStack(
-                key: ValueKey(_index),
-                index: _index,
-                children: const [HomePage(), BookshelfPage(), ProfilePage()],
-              ),
+            // 三个页面一直挂载、只做透明度切换：
+            // 之前用 AnimatedSwitcher + ValueKey(_index)，切 Tab 会把整棵子树销毁重建，
+            // 首页四个栏目的数据存在 State 里，回来就重新请求一次。
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _page(0, const HomePage()),
+                _page(1, const BookshelfPage()),
+                _page(2, const ProfilePage()),
+              ],
             ),
           ),
           if (kOfflineCacheEnabled) const OfflineProgressBar(),
@@ -60,6 +61,20 @@ class _RootPageState extends State<RootPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// 常驻挂载 + 淡入淡出显隐，隐藏时不接收点击。
+  Widget _page(int index, Widget child) {
+    final active = _index == index;
+    return IgnorePointer(
+      ignoring: !active,
+      child: AnimatedOpacity(
+        opacity: active ? 1 : 0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        child: child,
       ),
     );
   }
