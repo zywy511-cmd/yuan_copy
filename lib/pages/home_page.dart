@@ -40,7 +40,8 @@ class _HomePageState extends State<HomePage> {
   int _newestTotal = 0;
   bool _newestLoading = false;
 
-  List<Comic> _discover = const [];
+  List<Comic> _discover = const []; // 发现页：连载中最近更新的漫画
+  int _discoverTotal = 0;
   List<ComicTheme> _tags = const [];
   bool _discoverLoading = false;
 
@@ -92,15 +93,22 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _loadDiscover() async {
+  Future<void> _loadDiscover({bool more = false}) async {
     if (_discoverLoading) return;
+    if (more && _discoverTotal > 0 && _discover.length >= _discoverTotal) return;
     setState(() => _discoverLoading = true);
     try {
-      final rec = await _api.recommendations();
+      // 官方「發現」用的是最近更新的连载，不是固定推荐位，所以内容会一直变
+      final res = await _api.comics(
+        ordering: '-datetime_updated',
+        limit: 21,
+        offset: more ? _discover.length : 0,
+      );
       final tags = _tags.isEmpty ? await _api.tags() : null;
       if (!mounted) return;
       setState(() {
-        _discover = rec.list;
+        _discover = more ? [..._discover, ...res.list] : res.list;
+        _discoverTotal = res.total;
         if (tags != null) _tags = tags;
         _discoverLoading = false;
       });
@@ -374,9 +382,12 @@ class _HomePageState extends State<HomePage> {
   Widget _buildDiscover() {
     if (_discover.isEmpty && _discoverLoading) return const _CopyLoadingView();
     if (_discover.isEmpty) {
-      return ListView(children: const [CopyEmptyHint(text: '暂无可推荐的漫画')]);
+      return ListView(children: const [CopyEmptyHint(text: '暂无更新的漫画')]);
     }
-    return CustomScrollView(
+    return LoadMoreListener(
+      enabled: !_discoverLoading && _discover.length < _discoverTotal,
+      onLoadMore: () => _loadDiscover(more: true),
+      child: CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         if (_tags.isNotEmpty)
@@ -393,7 +404,7 @@ class _HomePageState extends State<HomePage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final tag in _tags.take(16))
+                  for (final tag in _tags)
                     GestureDetector(
                       onTap: () => _openThemeList(tag),
                       child: Container(
@@ -406,7 +417,9 @@ class _HomePageState extends State<HomePage> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
-                          tag.name,
+                          tag.count > 0
+                              ? '${tag.name} ${tag.count}'
+                              : tag.name,
                           style: TextStyle(
                             fontSize: 12,
                             color: CopyStyle.titleColor(context),
@@ -418,21 +431,34 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
-        SliverToBoxAdapter(child: _sectionHeader('漫畫推薦', showMore: false)),
+        SliverToBoxAdapter(
+          child: _sectionHeader('連載中更新', showMore: false),
+        ),
         _grid(_discover, 'discover'),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
             child: Center(
-              child: TextButton(
-                onPressed: _discoverLoading ? null : _loadDiscover,
-                child: const Text('換一批'),
-              ),
+              child: _discover.length < _discoverTotal
+                  ? TextButton(
+                      onPressed: _discoverLoading
+                          ? null
+                          : () => _loadDiscover(more: true),
+                      child: Text(_discoverLoading ? '載入中…' : '載入更多'),
+                    )
+                  : Text(
+                      '已经到底了',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: CopyStyle.subColor(context),
+                      ),
+                    ),
             ),
           ),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
-      ],
+        ],
+      ),
     );
   }
 
