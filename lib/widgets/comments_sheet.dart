@@ -320,7 +320,9 @@ Future<void> showChapterCommentsSheet(
       final height = insets > 0
           ? screen - MediaQuery.paddingOf(ctx).top - 12
           : screen * 0.62;
-      return SizedBox(
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
         height: height,
         child: Column(
           children: [
@@ -406,7 +408,9 @@ Future<void> showComicCommentsSheet(
       final listKey = GlobalKey<CopyCommentListState>();
       final insets = MediaQuery.viewInsetsOf(ctx).bottom;
       final screen = MediaQuery.of(ctx).size.height;
-      return SizedBox(
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
         height: insets > 0
             ? screen - MediaQuery.paddingOf(ctx).top - 12
             : screen * 0.66,
@@ -521,7 +525,9 @@ class _CommentComposerState extends State<_CommentComposer> {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
       padding: EdgeInsets.fromLTRB(
         12,
         8,
