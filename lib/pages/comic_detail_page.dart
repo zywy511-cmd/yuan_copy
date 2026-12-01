@@ -240,13 +240,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     } else if (choice == 'pick') {
       setState(() {
         _selecting = true;
-        _selected
-          ..clear()
-          ..addAll(
-            _chapters
-                .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
-                .map((c) => c.uuid),
-          );
+        // 默认一个都不勾，让用户自己挑
+        _selected.clear();
       });
     }
   }
@@ -361,44 +356,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  /// 章节格子右侧的缓存状态：已缓存对勾 / 正在下小转圈 / 未缓存小箭头。
-  Widget _chapterOfflineMark(String uuid) {
-    final store = OfflineStore.instance;
-    if (store.isDownloaded(widget.pathWord, uuid)) {
-      return const Padding(
-        padding: EdgeInsets.only(left: 2),
-        child: Icon(Icons.check_circle, size: 10, color: CopyStyle.brand),
-      );
-    }
-    final task = store.tasks
-        .where((t) => t.pathWord == widget.pathWord && t.chapterUuid == uuid)
-        .toList();
-    if (task.isNotEmpty) {
-      return Padding(
-        padding: const EdgeInsets.only(left: 2),
-        child: SizedBox(
-          width: 9,
-          height: 9,
-          child: CircularProgressIndicator(
-            value: task.first.status == OfflineTaskStatus.active
-                ? task.first.progress
-                : null,
-            strokeWidth: 1.5,
-            valueColor: AlwaysStoppedAnimation(CopyStyle.brand),
-          ),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(left: 2),
-      child: Icon(
-        Icons.download_outlined,
-        size: 10,
-        color: CopyStyle.subColor(context).withValues(alpha: 0.6),
       ),
     );
   }
@@ -956,19 +913,17 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                                 ),
                               ),
                             ),
-                            if (kOfflineCacheEnabled)
-                              _selecting
-                                  ? Padding(
-                                      padding: const EdgeInsets.only(left: 2),
-                                      child: Icon(
-                                        picked
-                                            ? Icons.check_circle
-                                            : Icons.radio_button_unchecked,
-                                        size: 11,
-                                        color: CopyStyle.brand,
-                                      ),
-                                    )
-                                  : _chapterOfflineMark(source.uuid),
+                            if (kOfflineCacheEnabled && _selecting)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 2),
+                                child: Icon(
+                                  picked
+                                      ? Icons.check_circle
+                                      : Icons.radio_button_unchecked,
+                                  size: 11,
+                                  color: CopyStyle.brand,
+                                ),
+                              ),
                           ],
                         ),
                       ),

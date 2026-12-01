@@ -315,6 +315,7 @@ class _OfflinePageState extends State<OfflinePage> {
                             chapterUuid: chapter.uuid,
                             chapterName: chapter.name,
                             comicName: comic.name,
+                            offlineOnly: true,
                           ),
                         ),
                       );

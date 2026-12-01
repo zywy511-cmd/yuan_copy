@@ -24,12 +24,17 @@ class ReaderPage extends StatefulWidget {
     required this.chapterUuid,
     this.chapterName = '',
     this.comicName = '',
+    this.offlineOnly = false,
   });
 
   final String pathWord;
   final String chapterUuid;
   final String chapterName;
   final String comicName;
+
+  /// 只读本地缓存：从「離線漫畫」进来时开启。
+  /// 不会去请求任何没缓存的章节，也不会弹网络错误。
+  final bool offlineOnly;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -183,6 +188,9 @@ class _ReaderPageState extends State<ReaderPage> {
       final local = OfflineStore.instance.ready
           ? await OfflineStore.instance.localChapter(widget.pathWord, uuid)
           : null;
+      if (widget.offlineOnly && local == null) {
+        throw StateError('這一話的緩存已不存在');
+      }
       final detail = local ?? await _api.chapter(widget.pathWord, uuid);
       if (!mounted) return;
       _chapters.add(
@@ -261,8 +269,22 @@ class _ReaderPageState extends State<ReaderPage> {
     if (index >= _pages.length - 3) _maybeAppendNext();
   }
 
+  /// 离线模式下是否存在下一话缓存
+  bool get _hasNextCached {
+    if (_current == null) return false;
+    return OfflineStore.instance.nextCachedChapter(
+          widget.pathWord,
+          _current!.index,
+        ) !=
+        null;
+  }
+
   Future<void> _maybeAppendNext() async {
     if (_appending) return;
+    if (widget.offlineOnly) {
+      await _appendOfflineNext();
+      return;
+    }
     final next = _current?.next;
     if (next == null || next.isEmpty) return;
     _appending = true;
@@ -293,7 +315,41 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  /// 离线模式：按 index 顺序找下一话已缓存章节，命中就直接接上，不联网。
+  Future<void> _appendOfflineNext() async {
+    final current = _current;
+    if (current == null) return;
+    final chapter = OfflineStore.instance.nextCachedChapter(
+      widget.pathWord,
+      current.index,
+    );
+    if (chapter == null) return;
+    _appending = true;
+    try {
+      final local = OfflineStore.instance.ready
+          ? await OfflineStore.instance.localChapter(
+              widget.pathWord,
+              chapter.uuid,
+            )
+          : null;
+      if (!mounted || local == null) return;
+      _chapters.add(
+        _LoadedChapter(
+          detail: local,
+          uuid: chapter.uuid,
+          name: chapter.name,
+        ),
+      );
+      _rebuildPages();
+      setState(() => _uuid = chapter.uuid);
+    } finally {
+      _appending = false;
+    }
+  }
+
   void _showAppendError(Object e) {
+    // 离线阅读时不弹网络错误，避免打断
+    if (widget.offlineOnly) return;
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       SnackBar(
@@ -400,12 +456,15 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// 列表末尾：接下一话的转圈，或「已是最后一話」。
   Widget _buildTail() {
-    if (_current?.next == null) {
+    final noNext = widget.offlineOnly
+        ? !_hasNextCached
+        : _current?.next == null;
+    if (noNext) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 40),
         child: Center(
           child: Text(
-            '已經是最後一話了',
+            widget.offlineOnly ? '已經是最後一話緩存了' : '已經是最後一話了',
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.45),
               fontSize: 12,

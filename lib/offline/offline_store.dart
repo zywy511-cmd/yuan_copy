@@ -165,6 +165,10 @@ class OfflineStore extends ChangeNotifier {
   final List<OfflineTask> _queue = [];
   final Set<String> _queued = {};
   final Map<String, OfflineBatch> _batches = {};
+  /// 已解析好的章节内容：上一话在下载时，下一话先去解析（不下载图片），
+  /// 这样上一话下完可以直接开跑，省掉解析等待。
+  final Map<String, ChapterDetail> _prefetched = {};
+  final Set<String> _prefetching = {};
 
   Directory? _root;
   bool _init = false;
@@ -411,6 +415,30 @@ class OfflineStore extends ChangeNotifier {
     _pump();
   }
 
+  /// 给排队中的下一话做「解析预取」：只请求章节详情拿到图片地址列表。
+  Future<void> _prefetchNextDetail() async {
+    if (_paused) return;
+    final next = _queue
+        .where(
+          (t) =>
+              !_prefetched.containsKey(t.key) && !_prefetching.contains(t.key),
+        )
+        .toList();
+    if (next.isEmpty) return;
+    final task = next.first;
+    _prefetching.add(task.key);
+    try {
+      final detail = await _api.chapter(task.pathWord, task.chapterUuid);
+      if (detail.contents.isNotEmpty) {
+        _prefetched[task.key] = detail;
+      }
+    } catch (_) {
+      // 解析失败就等真正轮到它时再请求
+    } finally {
+      _prefetching.remove(task.key);
+    }
+  }
+
   Future<void> _pump() async {
     if (_running) return;
     _running = true;
@@ -423,6 +451,8 @@ class OfflineStore extends ChangeNotifier {
       }
       _active = task;
       task.status = OfflineTaskStatus.active;
+      // 边下这一话，边解析后面那一话（只解析不下载）
+      unawaited(_prefetchNextDetail());
       final batch = _batches[task.pathWord];
       if (batch != null) batch.active = task;
       notifyListeners();
@@ -455,7 +485,9 @@ class OfflineStore extends ChangeNotifier {
 
   /// 一话的实际下载：拿图片列表 → 5 路并发写文件 → 落 chapter.json → 记 manifest。
   Future<void> _downloadChapter(OfflineTask task) async {
-    final detail = await _api.chapter(task.pathWord, task.chapterUuid);
+    final detail =
+        _prefetched.remove(task.key) ??
+        await _api.chapter(task.pathWord, task.chapterUuid);
     final urls = detail.contents;
     if (urls.isEmpty) throw const HttpException('這壹話沒有圖片');
 
@@ -572,6 +604,17 @@ class OfflineStore extends ChangeNotifier {
     final root = _root;
     if (root == null) throw StateError('離線緩存目錄未初始化');
     return Directory('${root.path}/comics/$pathWord/$chapterUuid');
+  }
+
+  /// 离线模式下「下一话」：只在这一本已缓存的章节里按顺序找，不碰网络。
+  OfflineChapter? nextCachedChapter(String pathWord, int afterIndex) {
+    final chapters = _comics[pathWord]?.chapters.values.toList();
+    if (chapters == null || chapters.isEmpty) return null;
+    chapters.sort((a, b) => a.index.compareTo(b.index));
+    for (final c in chapters) {
+      if (c.index > afterIndex) return c;
+    }
+    return null;
   }
 
   // ── 删除 ────────────────────────────────────────────────────────
