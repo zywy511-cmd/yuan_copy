@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
+import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../utils/favorites.dart';
 import '../state/auth.dart';
@@ -79,6 +80,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     LastViewed.lastPathWord = widget.pathWord;
     _loadReadState();
     _load();
+    OfflineStore.instance.init().then((_) {
+      if (mounted) setState(() {});
+    });
+    OfflineStore.instance.addListener(_onOfflineChanged);
+  }
+
+  void _onOfflineChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadReadState() async {
@@ -91,6 +100,136 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       _readChapterUuid = hit.first.chapterUuid;
       _readChapterName = hit.first.chapterName;
     });
+  }
+
+
+  /// 详情页动作区的「下載」按钮：图标 + 细进度环，下完变对勾。
+  Widget _buildDownloadButton() {
+    final store = OfflineStore.instance;
+    final chapters = _chapters;
+    final downloaded = chapters
+        .where((c) => store.isDownloaded(widget.pathWord, c.uuid))
+        .length;
+    final allDone = chapters.isNotEmpty && downloaded == chapters.length;
+    final batch = store.batchOf(widget.pathWord);
+    final progress = batch?.progress ?? 0;
+
+    final Widget icon = allDone
+        ? const Icon(Icons.offline_pin, size: 18, color: CopyStyle.brand)
+        : batch != null && !batch.finished
+        ? SizedBox(
+            width: 20,
+            height: 20,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    value: progress,
+                    strokeWidth: 2,
+                    backgroundColor: CopyStyle.chipBg(context),
+                    valueColor: AlwaysStoppedAnimation(CopyStyle.brand),
+                  ),
+                ),
+                Text(
+                  '${(progress * 100).round()}',
+                  style: TextStyle(
+                    fontSize: 8,
+                    color: CopyStyle.brand,
+                  ),
+                ),
+              ],
+            ),
+          )
+        : Icon(
+            Icons.download_outlined,
+            size: 18,
+            color: CopyStyle.brand,
+          );
+
+    return SizedBox(
+      height: 40,
+      child: OutlinedButton(
+        onPressed: chapters.isEmpty ? null : _toggleDownload,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          foregroundColor: CopyStyle.brand,
+          side: BorderSide(color: CopyStyle.brand.withValues(alpha: 0.6)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+        child: icon,
+      ),
+    );
+  }
+
+  /// 点一下 = 把这一本全部加入缓存；下载中再点 = 取消还没开始的部分。
+  void _toggleDownload() {
+    final store = OfflineStore.instance;
+    final comic = _comic;
+    if (comic == null) return;
+    final batch = store.batchOf(widget.pathWord);
+    if (batch != null && !batch.finished) {
+      store.cancelPending(widget.pathWord);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已取消還在下載中的任務')),
+      );
+      return;
+    }
+    final pending = _chapters
+        .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
+        .toList();
+    if (pending.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('全部章節都已緩存')),
+      );
+      return;
+    }
+    store.enqueue(comic, pending);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已加入緩存：${pending.length} 話')),
+    );
+  }
+
+  /// 章节格子右侧的缓存状态：已缓存对勾 / 正在下小转圈 / 未缓存小箭头。
+  Widget _chapterOfflineMark(String uuid) {
+    final store = OfflineStore.instance;
+    if (store.isDownloaded(widget.pathWord, uuid)) {
+      return const Padding(
+        padding: EdgeInsets.only(left: 2),
+        child: Icon(Icons.check_circle, size: 10, color: CopyStyle.brand),
+      );
+    }
+    final task = store.tasks
+        .where((t) => t.pathWord == widget.pathWord && t.chapterUuid == uuid)
+        .toList();
+    if (task.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: SizedBox(
+          width: 9,
+          height: 9,
+          child: CircularProgressIndicator(
+            value: task.first.status == OfflineTaskStatus.active
+                ? task.first.progress
+                : null,
+            strokeWidth: 1.5,
+            valueColor: AlwaysStoppedAnimation(CopyStyle.brand),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Icon(
+        Icons.download_outlined,
+        size: 10,
+        color: CopyStyle.subColor(context).withValues(alpha: 0.6),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -474,6 +613,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    if (kOfflineCacheEnabled) _buildDownloadButton(),
+                    const SizedBox(width: 8),
                     SizedBox(
                       height: 40,
                       child: OutlinedButton.icon(
@@ -585,6 +726,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _openChapter(source),
+                      onLongPress: () {
+                        final comic = _comic;
+                        if (comic == null) return;
+                        OfflineStore.instance.enqueue(comic, [source]);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('開始緩存：${source.name}')),
+                        );
+                      },
                       child: Container(
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -600,17 +749,28 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                                 )
                               : null,
                         ),
-                        child: Text(
-                          source.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: read ? FontWeight.w600 : FontWeight.w400,
-                            color: read
-                                ? CopyStyle.brand
-                                : CopyStyle.titleColor(context),
-                          ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                source.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: read
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: read
+                                      ? CopyStyle.brand
+                                      : CopyStyle.titleColor(context),
+                                ),
+                              ),
+                            ),
+                            if (kOfflineCacheEnabled)
+                              _chapterOfflineMark(source.uuid),
+                          ],
                         ),
                       ),
                     );

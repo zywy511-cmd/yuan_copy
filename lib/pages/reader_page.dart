@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
+import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../utils/history.dart';
 import '../widgets/comments_sheet.dart';
@@ -83,6 +86,8 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    // 缓存目录初始化放后台，不阻塞阅读
+    OfflineStore.instance.init();
     _scroll.addListener(_scheduleProgress);
     _open(_uuid);
   }
@@ -174,7 +179,11 @@ class _ReaderPageState extends State<ReaderPage> {
       _pageKeys.clear();
     });
     try {
-      final detail = await _api.chapter(widget.pathWord, uuid);
+      // 缓存过的章节直接读本地，没网也能看（缓存还没准备好就直接走接口）
+      final local = OfflineStore.instance.ready
+          ? await OfflineStore.instance.localChapter(widget.pathWord, uuid)
+          : null;
+      final detail = local ?? await _api.chapter(widget.pathWord, uuid);
       if (!mounted) return;
       _chapters.add(
         _LoadedChapter(
@@ -226,7 +235,7 @@ class _ReaderPageState extends State<ReaderPage> {
     final urls = <String>[];
     for (var j = index + 1; j <= index + 3 && j < _pages.length; j++) {
       final p = _pages[j];
-      if (!p.isDivider) urls.add(p.url);
+      if (!p.isDivider && !p.url.startsWith('/')) urls.add(p.url);
     }
     _prefetch.addAll(urls, _prefetchOne);
 
@@ -258,7 +267,10 @@ class _ReaderPageState extends State<ReaderPage> {
     if (next == null || next.isEmpty) return;
     _appending = true;
     try {
-      final detail = await _api.chapter(widget.pathWord, next);
+      final local = OfflineStore.instance.ready
+          ? await OfflineStore.instance.localChapter(widget.pathWord, next)
+          : null;
+      final detail = local ?? await _api.chapter(widget.pathWord, next);
       if (!mounted) return;
       _chapters.add(
         _LoadedChapter(
@@ -325,6 +337,25 @@ class _ReaderPageState extends State<ReaderPage> {
                         return KeyedSubtree(
                           key: _pageKey(i),
                           child: _buildChapterDivider(page),
+                        );
+                      }
+                      if (page.url.startsWith('/')) {
+                        return KeyedSubtree(
+                          key: _pageKey(i),
+                          child: Image.file(
+                            File(page.url),
+                            fit: BoxFit.fitWidth,
+                            width: double.infinity,
+                            errorBuilder: (_, _, _) => const SizedBox(
+                              height: 120,
+                              child: Center(
+                                child: Icon(
+                                  Icons.broken_image_outlined,
+                                  color: Colors.white24,
+                                ),
+                              ),
+                            ),
+                          ),
                         );
                       }
                       return KeyedSubtree(

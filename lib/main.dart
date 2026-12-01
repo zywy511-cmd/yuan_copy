@@ -1,11 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api/copy_api.dart';
+import 'offline/offline_store.dart';
 import 'pages/root_page.dart';
 import 'theme/copy_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 离线缓存目录后台预热，不阻塞启动
+  OfflineStore.instance.init();
   runApp(const CopyMangaApp());
 }
 

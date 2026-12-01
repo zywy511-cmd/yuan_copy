@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../offline/offline_progress_bar.dart';
+import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import 'bookshelf_page.dart';
 import 'home_page.dart';
@@ -21,15 +23,22 @@ class _RootPageState extends State<RootPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 180),
-        switchInCurve: Curves.easeOut,
-        switchOutCurve: Curves.easeIn,
-        child: IndexedStack(
-          key: ValueKey(_index),
-          index: _index,
-          children: const [HomePage(), BookshelfPage(), ProfilePage()],
-        ),
+      body: Column(
+        children: [
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              child: IndexedStack(
+                key: ValueKey(_index),
+                index: _index,
+                children: const [HomePage(), BookshelfPage(), ProfilePage()],
+              ),
+            ),
+          ),
+          if (kOfflineCacheEnabled) const OfflineProgressBar(),
+        ],
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(

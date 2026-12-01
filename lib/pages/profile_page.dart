@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/copy_api.dart';
+import '../offline/offline_page.dart';
+import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../state/auth.dart';
 import '../utils/last_viewed.dart';
@@ -19,6 +21,25 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    OfflineStore.instance.init().then((_) {
+      if (mounted) setState(() {});
+    });
+    OfflineStore.instance.addListener(_offlineChanged);
+  }
+
+  @override
+  void dispose() {
+    OfflineStore.instance.removeListener(_offlineChanged);
+    super.dispose();
+  }
+
+  void _offlineChanged() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _diagnose() async {
     setState(() => _busy = true);
@@ -167,6 +188,16 @@ class _ProfilePageState extends State<ProfilePage> {
               );
             },
           ),
+          if (kOfflineCacheEnabled)
+            _tile(
+              context,
+              icon: Icons.cloud_download_outlined,
+              title: '離線漫畫',
+              subtitle: _offlineSubtitle(),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const OfflinePage()),
+              ),
+            ),
           _tile(
             context,
             icon: Icons.history,
@@ -225,6 +256,12 @@ class _ProfilePageState extends State<ProfilePage> {
         ],
       ),
     );
+  }
+
+  String _offlineSubtitle() {
+    final store = OfflineStore.instance;
+    if (!store.ready || store.comics.isEmpty) return '還沒有緩存漫畫';
+    return '${store.comics.length} 本 · ${copyFormatBytes(store.totalBytes)}';
   }
 
   /// 头像：走 CachedNetworkImage（带 referer，防盗链也能过），失败就回落到默认图标。
