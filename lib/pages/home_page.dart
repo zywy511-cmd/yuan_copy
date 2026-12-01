@@ -27,6 +27,24 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   static const _tabTitles = ['首頁', '全新上架', '發現', '排行榜'];
 
+  /// 「發現」页不展示的主题：
+  /// * C95/C102 这类是 Comiket 场次标签，不是真正的题材；
+  /// * 下面这些是官方列表尾部的一批杂项，展示在分类里没什么意义。
+  static final _hiddenThemeNames = <String>{
+    '战争', '戰爭', '都市', '重生', '恐怖', '生存', '武侠', '武俠',
+    '宅系', '转生', '轉生', 'FATE', '無修正', '无修正', '仙俠', '仙侠',
+    'LoveLive', '雜誌附贈寫真集', '杂志附赠写真集',
+    '玄幻', '異能', '异能', '遊戲', '游戏', '真人',
+  };
+
+  /// Comiket 场次标签（C95、C102、C108…）一律隐藏
+  static final _comiketTag = RegExp(r'^C\s*\d{2,3}$', caseSensitive: false);
+
+  List<ComicTheme> get _visibleTags => _tags
+      .where((t) => !_hiddenThemeNames.contains(t.name))
+      .where((t) => !_comiketTag.hasMatch(t.name))
+      .toList();
+
   final _api = CopyApi.instance;
 
   final _pageController = PageController();
@@ -404,7 +422,7 @@ class _HomePageState extends State<HomePage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final tag in _tags)
+                  for (final tag in _visibleTags)
                     GestureDetector(
                       onTap: () => _openThemeList(tag),
                       child: Container(
