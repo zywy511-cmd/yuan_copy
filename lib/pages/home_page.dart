@@ -417,9 +417,7 @@ class _HomePageState extends State<HomePage> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
-                          tag.count > 0
-                              ? '${tag.name} ${tag.count}'
-                              : tag.name,
+                          tag.name,
                           style: TextStyle(
                             fontSize: 12,
                             color: CopyStyle.titleColor(context),

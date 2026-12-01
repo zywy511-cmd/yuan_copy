@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -108,16 +109,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
                 child: Row(
                   children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: CopyStyle.brand,
-                      backgroundImage: auth.loggedIn && auth.avatar.isNotEmpty
-                          ? NetworkImage(auth.avatar)
-                          : null,
-                      child: auth.loggedIn && auth.avatar.isNotEmpty
-                          ? null
-                          : const Icon(Icons.person, color: Colors.white),
-                    ),
+                    _avatar(auth),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -231,6 +223,35 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 头像：走 CachedNetworkImage（带 referer，防盗链也能过），失败就回落到默认图标。
+  Widget _avatar(Auth auth) {
+    final url = auth.loggedIn ? auth.avatar : '';
+    return ClipOval(
+      child: Container(
+        width: 52,
+        height: 52,
+        color: CopyStyle.brand,
+        child: url.isEmpty
+            ? const Icon(Icons.person, color: Colors.white, size: 28)
+            : CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                fadeInDuration: const Duration(milliseconds: 180),
+                httpHeaders: const {
+                  'Referer': 'https://copy3000.com/',
+                  'User-Agent': 'COPY/3.1.1',
+                },
+                errorWidget: (_, _, _) => const Icon(
+                  Icons.person,
+                  color: Colors.white,
+                  size: 28,
+                ),
+                placeholder: (_, _) => const SizedBox.shrink(),
+              ),
       ),
     );
   }

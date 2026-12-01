@@ -102,7 +102,25 @@ class CopyApi {
   bool get loggedIn => token != null && token!.isNotEmpty;
   Map<String, dynamic>? get user => _user;
   String get userName =>
-      _user?['name']?.toString() ?? _user?['username']?.toString() ?? '';
+      _user?['nickname']?.toString() ??
+      _user?['name']?.toString() ??
+      _user?['username']?.toString() ??
+      '';
+
+  /// 头像地址：官方资料里是 `avatar`，个别渠道会包一层 `profile`。
+  /// 有些返回的是相对路径，这里统一补成当前线路的绝对地址。
+  String get avatar {
+    final u = _user;
+    if (u == null) return '';
+    var direct = u['avatar']?.toString() ?? '';
+    if (direct.isEmpty) {
+      final profile = u['profile'];
+      if (profile is Map) direct = profile['avatar']?.toString() ?? '';
+    }
+    if (direct.isEmpty) return '';
+    if (direct.startsWith('http')) return direct;
+    return 'https://$_host$direct';
+  }
   List<String> _pool = [...embeddedHosts];
 
   /// 成功响应的短时缓存：详情页重建、返回列表再点回来都不必重跑竞速。
@@ -542,14 +560,13 @@ class CopyApi {
     if (!loggedIn) return;
     try {
       final data = await _get('/api/v3/member/info', params: {'platform': 3});
+      // 官方 member/info 直接把 user_id / username / nickname / avatar 放在 results 里，
+      // 不再嵌套 profile。两处都兼容一下，否则头像永远是空的。
+      final merged = <String, dynamic>{...?_user, ...data};
       final profile = data['profile'];
-      if (profile is Map) {
-        _user = {
-          ...?_user,
-          ...Map<String, dynamic>.from(profile),
-        };
-        await _saveAuth();
-      }
+      if (profile is Map) merged.addAll(Map<String, dynamic>.from(profile));
+      _user = merged;
+      await _saveAuth();
     } catch (_) {
       // 静默
     }

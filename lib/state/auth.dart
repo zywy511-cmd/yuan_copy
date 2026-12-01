@@ -13,14 +13,7 @@ class Auth extends ChangeNotifier {
 
   bool get loggedIn => _api.loggedIn;
   String get userName => _api.userName;
-  String get avatar {
-    final u = _api.user;
-    final profile = u?['profile'];
-    if (profile is Map) {
-      return profile['avatar']?.toString() ?? '';
-    }
-    return u?['avatar']?.toString() ?? '';
-  }
+  String get avatar => _api.avatar;
 
   Future<void> login(String username, String password) async {
     await _api.login(username, password);
