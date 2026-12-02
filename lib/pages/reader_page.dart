@@ -76,6 +76,13 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _chromeVisible = true;
   bool _appending = false;
 
+  /// 自动重试已用完 / 刚失败：这段时间内滚到底不再自动重试，只等用户手动点
+  DateTime? _appendCooldownUntil;
+
+  /// 手动重试代次：作废还在飞的旧请求，避免旧结果把新结果覆盖掉
+  int _appendEpoch = 0;
+  bool _manualRetrying = false;
+
   /// 阅读进度：用每张图的 GlobalKey 量出它在屏幕上的位置，
   /// 取「当前屏幕上可见的这几张」的中间那张作为当前页（跟 Breeze 的 ListViewObserver 一致），
   /// 再按两话之间的隔断行切分，得出「第几张 / 这一话共几张」。
@@ -176,6 +183,9 @@ class _ReaderPageState extends State<ReaderPage> {
       _loading = true;
       _error = null;
       _appendFailed = false;
+      _appendCooldownUntil = null;
+      _manualRetrying = false;
+      _appendEpoch += 1; // 作废上一话还在飞的追加载
       _uuid = uuid;
       _chapters.clear();
       _pages.clear();
@@ -279,21 +289,71 @@ class _ReaderPageState extends State<ReaderPage> {
         null;
   }
 
-  Future<void> _maybeAppendNext() async {
-    if (_appending) return;
+  /// 追加载下一话。
+  ///
+  /// 自动流：失败后自动再试 2 次（1.5s、4s 退避），失败则进入冷却并提示；
+  /// 手动流：[manual] 为 true 时让在飞的旧请求作废，改用「串行换线」的可靠重试
+  /// （清缓存 → 一条条线路试 → 跳过失败过的线路 → 还不行就重新拉域名池）。
+  Future<void> _maybeAppendNext({bool manual = false}) async {
     if (widget.offlineOnly) {
+      if (!manual && _appending) return;
       await _appendOfflineNext();
       return;
     }
+    if (!manual && _appending) return;
+    if (!manual) {
+      final until = _appendCooldownUntil;
+      if (until != null && DateTime.now().isBefore(until)) return;
+    }
     final next = _current?.next;
     if (next == null || next.isEmpty) return;
+
+    // 手动重试会把代次 +1，在飞的旧请求回来时直接丢弃
+    final epoch = ++_appendEpoch;
     _appending = true;
+    if (manual) {
+      setState(() {
+        _appendFailed = false;
+        _manualRetrying = true;
+      });
+    }
     try {
-      final local = OfflineStore.instance.ready
-          ? await OfflineStore.instance.localChapter(widget.pathWord, next)
-          : null;
-      final detail = local ?? await _api.chapter(widget.pathWord, next);
-      if (!mounted) return;
+      ChapterDetail? detail;
+      for (var attempt = 0; attempt <= (manual ? 0 : 2); attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(
+            Duration(milliseconds: attempt == 1 ? 1500 : 4000),
+          );
+          if (!mounted || epoch != _appendEpoch) return;
+        }
+        try {
+          if (manual) {
+            detail = await _api.chapterRetry(widget.pathWord, next);
+          } else {
+            final local = OfflineStore.instance.ready
+                ? await OfflineStore.instance
+                      .localChapter(widget.pathWord, next)
+                : null;
+            detail = local ?? await _api.chapter(widget.pathWord, next);
+          }
+          break;
+        } catch (e) {
+          if (!mounted || epoch != _appendEpoch) return;
+          if (attempt == (manual ? 0 : 2)) {
+            // 自动重试也用完 / 手动重试也失败：进入冷却，交回给用户
+            setState(() {
+              _manualRetrying = false;
+              _appendFailed = true;
+              _appendCooldownUntil = DateTime.now().add(
+                const Duration(seconds: 6),
+              );
+            });
+            _showAppendError(e, triedAuto: !manual);
+            return;
+          }
+        }
+      }
+      if (!mounted || epoch != _appendEpoch || detail == null) return;
       _chapters.add(
         _LoadedChapter(
           detail: detail,
@@ -304,15 +364,19 @@ class _ReaderPageState extends State<ReaderPage> {
       _rebuildPages();
       setState(() {
         _appendFailed = false;
+        _manualRetrying = false;
+        _appendCooldownUntil = null;
         _uuid = _chapters.last.uuid;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _appendFailed = true);
-      _showAppendError(e);
     } finally {
-      _appending = false;
+      if (epoch == _appendEpoch) _appending = false;
     }
+  }
+
+  /// 手动重试：绕过冷却与「已有请求在跑」的限制。
+  void _retryAppendNext() {
+    if (!mounted) return;
+    _maybeAppendNext(manual: true);
   }
 
   /// 离线模式：按 index 顺序找下一话已缓存章节，命中就直接接上，不联网。
@@ -347,21 +411,21 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  void _showAppendError(Object e) {
+  void _showAppendError(Object e, {bool triedAuto = true}) {
     // 离线阅读时不弹网络错误，避免打断
     if (widget.offlineOnly) return;
+    final text = '$e';
+    final brief = text.length > 90 ? '${text.substring(0, 90)}…' : text;
     final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text('下一話加載失敗：$e'),
-        action: SnackBarAction(
-          label: '重試',
-          onPressed: () {
-            if (!mounted) return;
-            setState(() => _appendFailed = false);
-            _maybeAppendNext();
-          },
+        duration: const Duration(seconds: 6),
+        content: Text(
+          triedAuto ? '下一話加載失敗（已自動重試 2 次）：$brief' : '換線重試仍失敗：$brief',
+          style: const TextStyle(fontSize: 12),
         ),
+        action: SnackBarAction(label: '換線重試', onPressed: _retryAppendNext),
       ),
     );
   }
@@ -478,22 +542,31 @@ class _ReaderPageState extends State<ReaderPage> {
       child: Center(
         child: _appendFailed
             ? TextButton(
-                onPressed: () {
-                  setState(() => _appendFailed = false);
-                  _maybeAppendNext();
-                },
+                onPressed: _retryAppendNext,
                 child: const Text(
-                  '加載失敗，點此重試下一話',
+                  '加載失敗，點此換線重試',
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               )
-            : const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  color: Colors.white24,
-                  strokeWidth: 2,
-                ),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      color: Colors.white24,
+                      strokeWidth: 2,
+                    ),
+                  ),
+                  if (_manualRetrying) ...[
+                    const SizedBox(width: 8),
+                    const Text(
+                      '正在換線重試…',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ],
+                ],
               ),
       ),
     );

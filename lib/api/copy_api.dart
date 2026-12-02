@@ -89,6 +89,69 @@ class CopyApi {
     ),
   );
 
+  /// 本次会话里出过错（握手失败 / 超时）的线路，手动重试时优先绕开。
+  final Set<String> _badHosts = <String>{};
+
+  /// 清掉某个接口的响应缓存（手动重试时用，避免命中旧数据）。
+  void dropCache(String path) {
+    final prefix = '$path|';
+    _cache.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  /// 可靠重试一章：先清缓存，再串行逐条线路试，绕开本次会话里失败的线路；
+  /// 一轮都不行就重新拉一次域名池再试。
+  ///
+  /// 和普通请求（并发竞速 + 2 轮）不同：这里一次只打一条，避免同时握手被一起掐断，
+  /// 也不会去撞刚刚失败过的域名。
+  Future<ChapterDetail> chapterRetry(
+    String pathWord,
+    String chapterUuid,
+  ) async {
+    final path = '/api/v3/comic/$pathWord/chapter/$chapterUuid';
+    final params = <String, dynamic>{'platform': 3};
+    dropCache(path);
+
+    var lastError = '';
+    for (var round = 0; round < 2; round++) {
+      if (round > 0) {
+        await refreshDomains();
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+      }
+      final order = <String>[];
+      for (final h in [_host, ..._pool]) {
+        if (!order.contains(h)) order.add(h);
+      }
+      final good = order.where((h) => !_badHosts.contains(h)).toList();
+      final bad = order.where(_badHosts.contains).toList();
+      for (final host in [...good, ...bad]) {
+        try {
+          final results = await _request(host, path, params, null);
+          final chapter = results['chapter'];
+          final contents = chapter is Map ? chapter['contents'] : null;
+          if (contents is! List || contents.isEmpty) {
+            lastError = '$host: 內容為空';
+            continue;
+          }
+          if (host != _host) {
+            _host = host;
+            _savePool();
+          }
+          _badHosts.remove(host);
+          _cache['$path|${jsonEncode(params)}'] = (
+            data: results,
+            at: DateTime.now(),
+          );
+          return ChapterDetail.fromJson(results);
+        } catch (e) {
+          _badHosts.add(host);
+          lastError = '$host: $e';
+        }
+      }
+    }
+    lastErrorLog = '$path 換線重試失敗：$lastError';
+    throw CopyApiException('所有線路仍不可用（已換線重試）');
+  }
+
   /// 最近一次全线路失败时的诊断信息，页面可直接展示给用户排查。
   String lastErrorLog = '';
 
