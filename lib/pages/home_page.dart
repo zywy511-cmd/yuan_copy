@@ -83,13 +83,26 @@ class _HomePageState extends State<HomePage> {
         _loading = false;
         _error = null;
       });
-      // 首頁内容偏少：顺带拉一批「全新上架」铺在首頁底部
-      if (_newest.isEmpty) _loadNewest();
+      // 首頁先回来，再并行预取另外三页，切 Tab 时基本不用等。
+      // 发现页带着 72 条题材标签、最重，往后挪 250ms 发，避免和刚出来的首頁抢带宽。
+      _preloadOtherTabs();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = e;
+      });
+    }
+  }
+
+  /// 首頁落地后的后台预取：上架 / 排行先发，发现页（含题材标签）稍后。
+  /// 已经加载过的页不再重复请求，失败时静默，用户切过去会因列表为空再拉一次。
+  void _preloadOtherTabs() {
+    if (_newest.isEmpty) _loadNewest();
+    if (_ranks.isEmpty) _loadRanks();
+    if (_discover.isEmpty) {
+      Future<void>.delayed(const Duration(milliseconds: 250), () {
+        if (mounted && _discover.isEmpty) _loadDiscover();
       });
     }
   }
