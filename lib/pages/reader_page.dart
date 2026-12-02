@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -82,6 +83,18 @@ class _ReaderPageState extends State<ReaderPage> {
   /// 手动重试代次：作废还在飞的旧请求，避免旧结果把新结果覆盖掉
   int _appendEpoch = 0;
   bool _manualRetrying = false;
+
+  /// 服务端限流（429）的倒计时：到期前不发请求，到点自动重试一次
+  DateTime? _cooldownUntil;
+  Timer? _cooldownTick;
+  VoidCallback? _cooldownOnDone;
+
+  int get _cooldownLeft {
+    final until = _cooldownUntil;
+    if (until == null) return 0;
+    final left = until.difference(DateTime.now()).inSeconds;
+    return left < 0 ? 0 : left;
+  }
 
   /// 阅读进度：用每张图的 GlobalKey 量出它在屏幕上的位置，
   /// 取「当前屏幕上可见的这几张」的中间那张作为当前页（跟 Breeze 的 ListViewObserver 一致），
@@ -172,9 +185,35 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
+    _cooldownTick?.cancel();
     _prefetch.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 进入限流倒计时：这段时间内所有重试入口都等，到点自动执行 [onDone] 一次。
+  void _startCooldown(int seconds, VoidCallback onDone) {
+    _cooldownTick?.cancel();
+    _cooldownOnDone = onDone;
+    _cooldownUntil = DateTime.now().add(Duration(seconds: seconds + 1));
+    setState(() {});
+    _cooldownTick = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_cooldownLeft <= 0) {
+        t.cancel();
+        final done = _cooldownOnDone;
+        setState(() {
+          _cooldownUntil = null;
+          _cooldownOnDone = null;
+        });
+        done?.call();
+      } else {
+        setState(() {});
+      }
+    });
   }
 
   /// 打开一话（重置列表），用于首次进入与「上一章」。
@@ -232,6 +271,11 @@ class _ReaderPageState extends State<ReaderPage> {
         _loading = false;
         _error = e;
       });
+      if (e is CopyApiThrottled) {
+        _startCooldown(e.seconds, () {
+          if (mounted) _open(uuid);
+        });
+      }
     }
   }
 
@@ -339,6 +383,26 @@ class _ReaderPageState extends State<ReaderPage> {
           break;
         } catch (e) {
           if (!mounted || epoch != _appendEpoch) return;
+          if (e is CopyApiThrottled) {
+            // 限流：再重试只会白白消耗配额，等倒计时结束自动再试一次
+            setState(() {
+              _manualRetrying = false;
+              _appendFailed = true;
+              _appendCooldownUntil = DateTime.now().add(
+                Duration(seconds: e.seconds + 2),
+              );
+            });
+            _startCooldown(e.seconds, () {
+              if (!mounted) return;
+              setState(() {
+                _appendFailed = false;
+                _appendCooldownUntil = null;
+              });
+              _maybeAppendNext();
+            });
+            _showAppendError(e, triedAuto: false);
+            return;
+          }
           if (attempt == (manual ? 0 : 2)) {
             // 自动重试也用完 / 手动重试也失败：进入冷却，交回给用户
             setState(() {
@@ -376,6 +440,7 @@ class _ReaderPageState extends State<ReaderPage> {
   /// 手动重试：绕过冷却与「已有请求在跑」的限制。
   void _retryAppendNext() {
     if (!mounted) return;
+    if (_cooldownLeft > 0) return; // 限流倒计时内点了也没用，界面已显示剩余秒数
     _maybeAppendNext(manual: true);
   }
 
@@ -414,10 +479,22 @@ class _ReaderPageState extends State<ReaderPage> {
   void _showAppendError(Object e, {bool triedAuto = true}) {
     // 离线阅读时不弹网络错误，避免打断
     if (widget.offlineOnly) return;
-    final text = '$e';
-    final brief = text.length > 90 ? '${text.substring(0, 90)}…' : text;
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
+    if (e is CopyApiThrottled) {
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text(
+            '請求過於頻繁（服務端限流），${e.seconds} 秒後自動重試',
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+      );
+      return;
+    }
+    final text = '$e';
+    final brief = text.length > 90 ? '${text.substring(0, 90)}…' : text;
     messenger.showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 6),
@@ -540,7 +617,12 @@ class _ReaderPageState extends State<ReaderPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 32),
       child: Center(
-        child: _appendFailed
+        child: _cooldownLeft > 0
+            ? Text(
+                '請求過於頻繁，$_cooldownLeft 秒後自動重試',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              )
+            : _appendFailed
             ? TextButton(
                 onPressed: _retryAppendNext,
                 child: const Text(
@@ -662,13 +744,15 @@ class _ReaderPageState extends State<ReaderPage> {
           const Icon(Icons.cloud_off, color: Colors.white54, size: 40),
           const SizedBox(height: 10),
           Text(
-            '章节加载失败\n$_error',
+            _error is CopyApiThrottled
+                ? '請求過於頻繁（服務端限流）\n$_cooldownLeft 秒後自動重試'
+                : '章节加载失败\n$_error',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white70, fontSize: 12),
           ),
           const SizedBox(height: 12),
           OutlinedButton(
-            onPressed: () => _open(_uuid),
+            onPressed: _cooldownLeft > 0 ? null : () => _open(_uuid),
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.white,
               side: const BorderSide(color: Colors.white38),
