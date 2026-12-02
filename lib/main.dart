@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api/copy_api.dart';
 import 'offline/offline_store.dart';
 import 'pages/root_page.dart';
+import 'state/auth.dart';
 import 'theme/copy_theme.dart';
 
 void main() {
@@ -24,7 +25,7 @@ class _CopyMangaAppState extends State<CopyMangaApp> {
   void initState() {
     super.initState();
     // 先恢复上次跑通的线路，再后台刷新线路池与版本号；全部失败也静默。
-    CopyApi.instance.restore().then((_) {
+    Auth.instance.restoreSession().then((_) {
       CopyApi.instance.refreshAppVersion();
       CopyApi.instance.refreshDomains();
     });

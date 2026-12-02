@@ -15,6 +15,14 @@ class Auth extends ChangeNotifier {
   String get userName => _api.userName;
   String get avatar => _api.avatar;
 
+  /// 启动时恢复登录态：token 是从 SharedPreferences 异步读出来的，
+  /// 读完必须通知一次，否则比它先构建的页面（书架）会一直停在「未登錄」。
+  Future<void> restoreSession() async {
+    await _api.restore();
+    Favorites.invalidate();
+    notifyListeners();
+  }
+
   Future<void> login(String username, String password) async {
     await _api.login(username, password);
     Favorites.invalidate();
