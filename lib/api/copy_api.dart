@@ -18,17 +18,6 @@ class CopyApiException implements Exception {
   String toString() => message;
 }
 
-/// 服务端限流（DRF 429）。带上还要等多少秒，界面据此做倒计时。
-class CopyApiThrottled extends CopyApiException {
-  CopyApiThrottled(this.seconds)
-    : super('請求過於頻繁，請 $seconds 秒後再試', code: 429);
-
-  final int seconds;
-
-  @override
-  String toString() => message;
-}
-
 /// 拷贝漫画接口客户端，业务逻辑与 kira 仓库保持一致：
 ///
 /// * 请求头固定 `User-Agent: COPY/{version}` + `source: copyApp` + `platform: 3`
@@ -99,27 +88,6 @@ class CopyApi {
       responseType: ResponseType.json,
     ),
   );
-
-  /// 服务端限流的冷却到期时间：到期前所有请求都本地快速失败，不再打网络。
-  DateTime? _throttledUntil;
-
-  /// 距离限流解除还剩多久（<= 0 表示没在限流）
-  Duration get throttleRemaining {
-    final until = _throttledUntil;
-    if (until == null) return Duration.zero;
-    final left = until.difference(DateTime.now());
-    if (left.isNegative) {
-      _throttledUntil = null;
-      return Duration.zero;
-    }
-    return left;
-  }
-
-  void _markThrottled(int seconds) {
-    final until = DateTime.now().add(Duration(seconds: seconds + 1));
-    final current = _throttledUntil;
-    if (current == null || until.isAfter(current)) _throttledUntil = until;
-  }
 
   /// 本次会话里出过错（握手失败 / 超时）的线路，手动重试时优先绕开。
   final Set<String> _badHosts = <String>{};
@@ -260,12 +228,6 @@ class CopyApi {
       return cached.data;
     }
 
-    // 限流冷却中：本地直接失败，不再打网络（缓存命中放前面，不受影响）
-    final cooling = throttleRemaining;
-    if (cooling > Duration.zero) {
-      throw CopyApiThrottled(cooling.inSeconds + 1);
-    }
-
     // 线路并发竞速：当前线路先跑并给 1.2 秒领先，慢了就放其余线路一起并发；
     // 只有「内容合格」的响应才算赢，命中的线路会被记住并写回线路池。
     // 整批线路最多再来一轮，用来抵消偶发的 Cloudflare 拦截页。
@@ -285,8 +247,7 @@ class CopyApi {
         return data;
       } catch (e) {
         lastErrorLog = '$path 全部線路失敗：$e';
-        // 限流重试没有意义，等冷却结束；其它错误仍按原来再试一轮
-        if (e is CopyApiThrottled || attempt == 1) rethrow;
+        if (attempt == 1) rethrow;
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
@@ -305,7 +266,6 @@ class CopyApi {
     Map<String, dynamic>? fallback;
     String? fallbackHost;
     var finished = 0;
-    var aborted = false;
 
     void finish(String host, Map<String, dynamic> results) {
       if (!completer.isCompleted) {
@@ -332,12 +292,6 @@ class CopyApi {
       }).catchError((Object e) {
         finished++;
         log.add('$host: ${e is CopyApiException ? e.message : e}');
-        // 限流是账号/IP 级别的，换线路也没用：立刻停手，省下剩下的请求
-        if (e is CopyApiThrottled && !completer.isCompleted) {
-          aborted = true;
-          completer.completeError(e);
-          return;
-        }
         if (finished == hosts.length && !completer.isCompleted) {
           lastErrorLog = log.join(' | ');
           if (fallback != null) {
@@ -356,7 +310,7 @@ class CopyApi {
     final starter = Timer(const Duration(milliseconds: 1200), () {
       if (completer.isCompleted) return;
       for (final host in hosts.skip(1)) {
-        if (completer.isCompleted || aborted) break;
+        if (completer.isCompleted) break;
         launch(host);
       }
     });
@@ -380,18 +334,10 @@ class CopyApi {
       throw CopyApiException('无法解析返回内容（HTTP ${resp.statusCode}）');
     }
     final code = data['code'];
-    final messageText =
-        (data['message'] ?? data['detail'] ?? '').toString();
-    if ('$code' == '429' || messageText.toLowerCase().contains('throttled')) {
-      final match = RegExp(r'(\d+)\s*second').firstMatch(messageText);
-      final seconds = match == null ? 10 : int.parse(match.group(1)!);
-      _markThrottled(seconds);
-      throw CopyApiThrottled(seconds);
-    }
     // 有的线路把 code 当字符串返回（"200"），按字符串比较才不会误判成失败
     if ('$code' != '200') {
       throw CopyApiException(
-        messageText.isEmpty ? '请求失败' : messageText,
+        data['message']?.toString() ?? '请求失败',
         code: code is int ? code : int.tryParse('$code'),
       );
     }
