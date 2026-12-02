@@ -334,8 +334,7 @@ class CopyApi {
       throw CopyApiException('无法解析返回内容（HTTP ${resp.statusCode}）');
     }
     final code = data['code'];
-    // 有的线路把 code 当字符串返回（"200"），按字符串比较才不会误判成失败
-    if ('$code' != '200') {
+    if (code != 200) {
       throw CopyApiException(
         data['message']?.toString() ?? '请求失败',
         code: code is int ? code : int.tryParse('$code'),
