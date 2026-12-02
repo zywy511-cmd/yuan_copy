@@ -43,8 +43,8 @@ class Favorites {
     }
   }
 
-  /// 从服务端把整个书架拉一遍（分页，最多 [max] 本），顺带填 uuid 缓存。
-  static Future<List<Comic>> load({int max = 500}) async {
+  /// 从服务端把整个书架拉一遍（分页，最多 [max] 本，官方账号上限 999），顺带填 uuid 缓存。
+  static Future<List<Comic>> load({int max = 999}) async {
     if (!_api.loggedIn) {
       invalidate();
       return const <Comic>[];

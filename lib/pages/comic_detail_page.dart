@@ -448,9 +448,20 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     if (mounted) await _loadReadState();
   }
 
-  void _readFromStart() {
+  /// 上次读到的那一话（还在当前章节列表里才算）
+  Chapter? get _resumeChapter {
+    if (_readChapterUuid.isEmpty && _readChapterName.isEmpty) return null;
+    for (final c in _chapters) {
+      if (_readChapterUuid.isNotEmpty && c.uuid == _readChapterUuid) return c;
+      if (_readChapterUuid.isEmpty && c.name == _readChapterName) return c;
+    }
+    return null;
+  }
+
+  /// 有阅读记录就从上次那一话接着看，没有才从第一话开始
+  void _readOrResume() {
     if (_chapters.isEmpty) return;
-    _openChapter(_chapters.first);
+    _openChapter(_resumeChapter ?? _chapters.first);
   }
 
   @override
@@ -730,14 +741,16 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       child: SizedBox(
                         height: 40,
                         child: FilledButton(
-                          onPressed: _chapters.isEmpty ? null : _readFromStart,
+                          onPressed: _chapters.isEmpty ? null : _readOrResume,
                           style: FilledButton.styleFrom(
                             backgroundColor: CopyStyle.brand,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
-                          child: const Text('開始閱讀'),
+                          child: Text(
+                            _resumeChapter == null ? '開始閱讀' : '繼續閱讀',
+                          ),
                         ),
                       ),
                     ),
@@ -905,14 +918,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                               ? CopyStyle.brand.withValues(alpha: 0.22)
                               : read
                               ? CopyStyle.brand.withValues(alpha: 0.16)
-                              : CopyStyle.chipBg(context),
+                              : CopyStyle.chapterBg(context),
                           borderRadius: BorderRadius.circular(4),
-                          border: (read || picked)
-                              ? Border.all(
-                                  color: CopyStyle.brand.withValues(alpha: 0.7),
-                                  width: 1,
-                                )
-                              : null,
+                          border: Border.all(
+                            color: (read || picked)
+                                ? CopyStyle.brand.withValues(alpha: 0.7)
+                                : CopyStyle.chapterBorder(context),
+                            width: 1,
+                          ),
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
