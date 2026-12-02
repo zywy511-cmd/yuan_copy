@@ -25,13 +25,22 @@ class _BookshelfPageState extends State<BookshelfPage> {
   void initState() {
     super.initState();
     Auth.instance.addListener(_onAuthChanged);
+    // 详情页收藏/取消收藏后自动刷新，不用手动点刷新或重进页面
+    Favorites.changes.addListener(_onFavoritesChanged);
     _load();
   }
 
   @override
   void dispose() {
     Auth.instance.removeListener(_onAuthChanged);
+    Favorites.changes.removeListener(_onFavoritesChanged);
     super.dispose();
+  }
+
+  /// 收藏变化：静默刷新，保留当前列表直到新数据回来，避免整页闪白。
+  void _onFavoritesChanged() {
+    if (!mounted || !Auth.instance.loggedIn) return;
+    _load(silent: true);
   }
 
   /// 登录 / 退出 / 换账号：书架重新从账号拉取。
@@ -44,7 +53,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
   Object? _error;
 
   /// 书架完全取自账号：登录 / 换账号都会重新拉一遍服务端收藏。
-  Future<void> _load() async {
+  ///
+  /// [silent] 为 true 时不进 loading 态，用于收藏后的后台刷新。
+  Future<void> _load({bool silent = false}) async {
     if (!Auth.instance.loggedIn) {
       if (!mounted) return;
       setState(() {
@@ -54,6 +65,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
       });
       return;
     }
+    if (!silent && !_loading) setState(() => _loading = true);
     try {
       final items = await Favorites.load();
       if (!mounted) return;
@@ -92,7 +104,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
               if (loggedIn)
                 IconButton(
                   tooltip: '刷新',
-                  onPressed: _load,
+                  onPressed: () => _load(),
                   icon: const Icon(Icons.refresh),
                 ),
             ],

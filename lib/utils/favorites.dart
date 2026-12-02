@@ -1,3 +1,5 @@
+import 'package:material_ui/material_ui.dart';
+
 import '../api/copy_api.dart';
 import '../api/copy_models.dart';
 
@@ -17,7 +19,12 @@ class Favorites {
 
   static CopyApi get _api => CopyApi.instance;
 
+  /// 收藏变化通知：详情页收藏/取消后自增，书架页订阅它做静默刷新。
+  /// 只在「用户主动改收藏」和「退出登录」时触发；内部同步不触发，避免书架自己刷自己。
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   static void invalidate() {
+    changes.value += 1;
     _uuids = <String>{};
     _owner = null;
     _synced = false;
@@ -91,6 +98,7 @@ class Favorites {
       _uuids.add(uuid);
     }
     _synced = true;
+    changes.value += 1; // 通知书架：收藏变了，静默刷一次
     return !wasCollected;
   }
 }
