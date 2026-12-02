@@ -312,80 +312,17 @@ Future<void> showChapterCommentsSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
     ),
-    builder: (ctx) {
-      final listKey = GlobalKey<CopyCommentListState>();
-      // 键盘弹出时把弹层整体抬到键盘上方，不然输入框会被键盘盖住
-      final insets = MediaQuery.viewInsetsOf(ctx).bottom;
-      final screen = MediaQuery.of(ctx).size.height;
-      final height = insets > 0
-          ? screen - MediaQuery.paddingOf(ctx).top - 12
-          : screen * 0.62;
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        height: height,
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: CopyStyle.dividerColor(ctx),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      chapterName.isEmpty ? '本章評論' : '$chapterName · 評論',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: CopyStyle.titleColor(ctx),
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(ctx).maybePop(),
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: LoadMoreListener(
-                onLoadMore: () => listKey.currentState?.loadMore(),
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
-                child: CopyCommentList(
-                  key: listKey,
-                  shrinkWrap: true,
-                  emptyText: '這一話還沒有人評論',
-                  loader: (limit, offset) => api.chapterComments(
-                    chapterUuid,
-                    limit: limit,
-                    offset: offset,
-                  ),
-                ),
-              ),
-              ),
-            ),
-            _CommentComposer(
-              onSend: (text) => api.postChapterComment(chapterUuid, text),
-              onSent: () => listKey.currentState?.refresh(),
-            ),
-          ],
-        ),
-      );
-    },
+    builder: (ctx) => _CommentSheet(
+      title: chapterName.isEmpty ? '本章評論' : '$chapterName · 評論',
+      emptyText: '這一話還沒有人評論',
+      ratio: 0.62,
+      loader: (limit, offset) => api.chapterComments(
+        chapterUuid,
+        limit: limit,
+        offset: offset,
+      ),
+      onSend: (text) => api.postChapterComment(chapterUuid, text),
+    ),
   );
 }
 
@@ -404,79 +341,117 @@ Future<void> showComicCommentsSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
     ),
-    builder: (ctx) {
-      final listKey = GlobalKey<CopyCommentListState>();
-      final insets = MediaQuery.viewInsetsOf(ctx).bottom;
-      final screen = MediaQuery.of(ctx).size.height;
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        height: insets > 0
-            ? screen - MediaQuery.paddingOf(ctx).top - 12
-            : screen * 0.66,
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: CopyStyle.dividerColor(ctx),
-                borderRadius: BorderRadius.circular(2),
-              ),
+    builder: (ctx) => _CommentSheet(
+      title: comicName.isEmpty ? '漫畫評論' : '$comicName · 評論',
+      emptyText: '還沒有人評論，來說兩句吧',
+      ratio: 0.66,
+      loader: (limit, offset) => api.comicComments(
+        comicUuid,
+        limit: limit,
+        offset: offset,
+      ),
+      onSend: (text) => api.postComicComment(comicUuid, text),
+    ),
+  );
+}
+
+/// 评论弹层外壳。
+///
+/// 键盘弹出/收起会改 `viewInsets`，整个弹层跟着重建。以前 `GlobalKey` 是在
+/// builder 里 `final` 新建的，重建就换了 key，评论列表节点无法复用、状态被丢弃，
+/// 表现出来就是「评论闪一下清空又出现」。现在 key 存在 State 里，只建一次。
+class _CommentSheet extends StatefulWidget {
+  const _CommentSheet({
+    required this.title,
+    required this.emptyText,
+    required this.ratio,
+    required this.loader,
+    required this.onSend,
+  });
+
+  final String title;
+  final String emptyText;
+
+  /// 无键盘时占屏高的比例（章节吐槽 0.62 / 漫画评论 0.66）
+  final double ratio;
+  final Future<({List<CopyComment> list, int total})> Function(int, int)
+  loader;
+  final Future<void> Function(String text) onSend;
+
+  @override
+  State<_CommentSheet> createState() => _CommentSheetState();
+}
+
+class _CommentSheetState extends State<_CommentSheet> {
+  final _listKey = GlobalKey<CopyCommentListState>();
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.viewInsetsOf(context).bottom;
+    final screen = MediaQuery.sizeOf(context).height;
+    final top = MediaQuery.paddingOf(context).top;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      height: insets > 0 ? screen - top - 12 : screen * widget.ratio,
+      child: Column(
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: CopyStyle.dividerColor(context),
+              borderRadius: BorderRadius.circular(2),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      comicName.isEmpty ? '漫畫評論' : '$comicName · 評論',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: CopyStyle.titleColor(ctx),
-                      ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: CopyStyle.titleColor(context),
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.of(ctx).maybePop(),
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+              ],
             ),
-            Expanded(
-              child: LoadMoreListener(
-                onLoadMore: () => listKey.currentState?.loadMore(),
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
+          ),
+          Expanded(
+            child: LoadMoreListener(
+              onLoadMore: () => _listKey.currentState?.loadMore(),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
                 child: CopyCommentList(
-                  key: listKey,
+                  key: _listKey,
                   shrinkWrap: true,
-                  emptyText: '還沒有人評論，來說兩句吧',
-                  loader: (limit, offset) => api.comicComments(
-                    comicUuid,
-                    limit: limit,
-                    offset: offset,
-                  ),
+                  emptyText: widget.emptyText,
+                  loader: widget.loader,
                 ),
               ),
-              ),
             ),
-            _CommentComposer(
-              onSend: (text) => api.postComicComment(comicUuid, text),
-              onSent: () => listKey.currentState?.refresh(),
-            ),
-          ],
-        ),
-      );
-    },
-  );
+          ),
+          _CommentComposer(
+            onSend: widget.onSend,
+            onSent: () => _listKey.currentState?.refresh(),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 底部输入条：已登录可发，未登录引导去登录。
