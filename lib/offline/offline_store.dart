@@ -294,6 +294,23 @@ class OfflineStore extends ChangeNotifier {
   bool isDownloaded(String pathWord, String chapterUuid) =>
       _comics[pathWord]?.chapters.containsKey(chapterUuid) ?? false;
 
+  /// 每一话的第一张图（本地文件），给列表当封面用；没有就跳过。
+  Future<Map<String, String>> chapterCovers(
+    String pathWord,
+    Iterable<String> chapterUuids,
+  ) async {
+    if (!kOfflineCacheEnabled) return const {};
+    await init();
+    if (_root == null) return const {};
+    final out = <String, String>{};
+    for (final uuid in chapterUuids) {
+      if (_comics[pathWord]?.chapters[uuid] == null) continue;
+      final file = File('${_chapterDir(pathWord, uuid).path}/${_fileName(1)}');
+      if (await file.exists()) out[uuid] = file.path;
+    }
+    return out;
+  }
+
   /// 这一话的本地图片路径（按顺序）；没缓存返回 null。
   /// 阅读器据此「本地优先」，命中就不用再走网络。
   Future<List<String>?> localPages(

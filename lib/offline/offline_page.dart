@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -264,6 +266,11 @@ class _OfflinePageState extends State<OfflinePage> {
   }
 
   Future<void> _showComicSheet(OfflineComic comic) async {
+    final covers = await OfflineStore.instance.chapterCovers(
+      comic.pathWord,
+      comic.chapters.keys,
+    );
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -304,8 +311,38 @@ class _OfflinePageState extends State<OfflinePage> {
                   final chapters = comic.chapters.values.toList()
                     ..sort((a, b) => a.index.compareTo(b.index));
                   final chapter = chapters[i];
+                  final cover = covers[chapter.uuid];
                   return ListTile(
                     dense: true,
+                    leading: SizedBox(
+                      width: 36,
+                      height: 36 / CopyStyle.coverAspect,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: cover == null
+                            ? Container(
+                                color: CopyStyle.chipBg(context),
+                                child: Icon(
+                                  Icons.image_outlined,
+                                  size: 16,
+                                  color: CopyStyle.subColor(context),
+                                ),
+                              )
+                            : Image.file(
+                                File(cover),
+                                fit: BoxFit.cover,
+                                cacheWidth: 108,
+                                errorBuilder: (_, _, _) => Container(
+                                  color: CopyStyle.chipBg(context),
+                                  child: Icon(
+                                    Icons.image_outlined,
+                                    size: 16,
+                                    color: CopyStyle.subColor(context),
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
                     onTap: () {
                       Navigator.of(ctx).maybePop();
                       Navigator.of(context).push(
