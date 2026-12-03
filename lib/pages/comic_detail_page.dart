@@ -544,12 +544,13 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final boxBg = dark ? const Color(0xFF232323) : Colors.white;
     final boxBorder = dark ? const Color(0xFF3D3D3D) : const Color(0xFFDDDDDD);
-    return Padding(
+    return Container(
+      color: CopyStyle.sectionBg(context),
       padding: const EdgeInsets.fromLTRB(
         CopyStyle.hPad,
-        12,
+        10,
         CopyStyle.hPad,
-        14,
+        10,
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -563,8 +564,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   onTap: () => _switchGroup(g.pathWord),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
+                      horizontal: 12,
+                      vertical: 7,
                     ),
                     decoration: BoxDecoration(
                       color: boxBg,
@@ -579,7 +580,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     child: Text(
                       g.count > 0 ? '${g.name}（${g.count}）' : g.name,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 14,
                         fontWeight: g.pathWord == _group
                             ? FontWeight.w600
                             : FontWeight.w400,
@@ -870,7 +871,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.metrics.extentAfter < 600) {
+        if (n.metrics.extentAfter < 1200) {
           _loadMoreChapters();
         }
         return false;
@@ -1258,6 +1259,33 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   }, childCount: _chapters.length),
                 ),
         ),
+        if (_chapters.isNotEmpty && (_hasMoreChapters || _loadingMore))
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: CopyStyle.subColor(context),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '正在加載更多章節（${_chapters.length}/$_chaptersTotal）',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CopyStyle.subColor(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         SliverToBoxAdapter(
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),
         ),
