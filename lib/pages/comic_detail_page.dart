@@ -391,7 +391,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       key: key,
       margin: const EdgeInsets.fromLTRB(
         CopyStyle.hPad,
-        10,
+        CopyStyle.gridGap,
         CopyStyle.hPad,
         0,
       ),
