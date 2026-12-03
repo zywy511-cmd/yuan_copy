@@ -16,7 +16,7 @@ const bool kOfflineCacheEnabled = true;
 /// 详情页「下載」按钮是否显示。
 /// 想暂时藏起来就先置 false（缓存引擎、离线漫画页、已缓存章节的阅读都不受影响），
 /// 以后要恢复只改回 true 即可。
-const bool kOfflineDownloadEntryVisible = false;
+const bool kOfflineDownloadEntryVisible = true;
 
 /// 单话缓存任务状态
 enum OfflineTaskStatus { pending, active, done, failed }
