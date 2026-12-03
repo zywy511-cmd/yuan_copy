@@ -512,9 +512,9 @@ class OfflineStore extends ChangeNotifier {
 
   /// 一话的实际下载：拿图片列表 → 5 路并发写文件 → 落 chapter.json → 记 manifest。
   Future<void> _downloadChapter(OfflineTask task) async {
-    final detail =
-        _prefetched.remove(task.key) ??
-        await _api.chapter(task.pathWord, task.chapterUuid);
+    // 取章节图片列表最容易在 0 进度就失败（线路握手/限流），
+    // 这里重试两轮，再不够就用串行换线重试，别直接把整话跳过。
+    final detail = await _loadDetailWithRetry(task);
     final urls = detail.contents;
     if (urls.isEmpty) throw const HttpException('這壹話沒有圖片');
 
@@ -601,6 +601,30 @@ class OfflineStore extends ChangeNotifier {
       savedAt: DateTime.now(),
     );
     await _persistManifest();
+  }
+
+  /// 拿一话的图片列表：预取命中直接用，否则普通重试 2 轮 + 串行换线重试。
+  Future<ChapterDetail> _loadDetailWithRetry(OfflineTask task) async {
+    final prefetched = _prefetched.remove(task.key);
+    if (prefetched != null) return prefetched;
+    Object? lastError;
+    for (var round = 0; round < 2; round++) {
+      if (round > 0) {
+        await Future<void>.delayed(Duration(milliseconds: 800 * round));
+      }
+      try {
+        return await _api.chapter(task.pathWord, task.chapterUuid);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    try {
+      // 串行逐条线路再试一遍，并重拉一次域名池
+      return await _api.chapterRetry(task.pathWord, task.chapterUuid);
+    } catch (e) {
+      lastError = e;
+    }
+    throw HttpException('章節圖片列表加載失敗：$lastError');
   }
 
   Future<List<int>> _fetchImage(String url) async {
