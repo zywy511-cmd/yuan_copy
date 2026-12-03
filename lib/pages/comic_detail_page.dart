@@ -391,7 +391,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       key: key,
       margin: const EdgeInsets.fromLTRB(
         CopyStyle.hPad,
-        CopyStyle.gridGap,
+        10,
         CopyStyle.hPad,
         0,
       ),
@@ -902,7 +902,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final width = MediaQuery.of(context).size.width;
     final headerHeight = math.min(width * 0.6, 240.0);
 
-    return NotificationListener<ScrollNotification>(
+    return ColoredBox(
+      color: CopyStyle.sectionBg(context),
+      child: NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n.metrics.extentAfter < 1200) {
           _loadMoreChapters();
@@ -1328,6 +1330,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),
         ),
       ],
+      ),
       ),
     );
   }
