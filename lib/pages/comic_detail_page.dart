@@ -537,6 +537,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       _loading = false;
     });
     _loadLastUpdate(chapterData);
+    _autoLoadRestChapters();
   }
 
   /// 分组切换：白底 + 灰边的小方块，底部留出一段空白，不贴着下面的分隔线。
@@ -648,6 +649,33 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     }
   }
 
+  /// 首屏出来后继续自动把剩余分页拉完，不等用户滑到底。
+  /// 拉取期间列表末尾显示「正在加載更多章節（x/y）」。
+  Future<void> _autoLoadRestChapters() async {
+    if (_loadingMore || !_hasMoreChapters) return;
+    setState(() => _loadingMore = true);
+    var guard = 0;
+    while (mounted && _hasMoreChapters && guard < 20) {
+      guard++;
+      final group = _group;
+      try {
+        final rec = await _fetchChapters(group, offset: _chapters.length);
+        if (!mounted || group != _group) break;
+        final seen = _chapters.map((c) => c.uuid).toSet();
+        final more = rec.list.where((c) => !seen.contains(c.uuid)).toList();
+        if (more.isEmpty) {
+          setState(() => _chaptersTotal = _chapters.length);
+          break;
+        }
+        setState(() => _chapters = [..._chapters, ...more]);
+      } catch (_) {
+        // 失败就停在这里，用户点重试或切组会再拉
+        break;
+      }
+    }
+    if (mounted) setState(() => _loadingMore = false);
+  }
+
   /// 一次把这一组的所有章节拉完（全部緩存 / 全選要用）
   Future<List<Chapter>> _loadAllChapters() async {
     var list = [..._chapters];
@@ -681,6 +709,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         _chaptersTotal = cached.total;
       });
       _loadLastUpdate(cached);
+      _autoLoadRestChapters();
       return;
     }
     setState(() => _chapterBusy = true);
@@ -693,6 +722,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         _chapterBusy = false;
       });
       _loadLastUpdate(data);
+      _autoLoadRestChapters();
     } catch (e) {
       if (!mounted || _group != group) return;
       setState(() {
@@ -1107,7 +1137,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             color: CopyStyle.sectionBg(context),
             margin: const EdgeInsets.only(top: CopyStyle.gridGap),
             child: CopySectionHeader(
-              title: '章節列表（${_chapters.length}）',
+              title:
+                  '章節列表（${_chaptersTotal > 0 ? _chaptersTotal : _chapters.length}）',
               trailing: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => setState(() => _ascending = !_ascending),
@@ -1135,7 +1166,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           ),
         ),
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: CopyStyle.hPad),
+          padding: const EdgeInsets.fromLTRB(
+            CopyStyle.hPad,
+            10,
+            CopyStyle.hPad,
+            0,
+          ),
           sliver: _chapters.isEmpty
               ? SliverToBoxAdapter(
                   child: _chapterError != null
