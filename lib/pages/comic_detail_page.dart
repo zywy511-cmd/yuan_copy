@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -77,6 +78,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   final Set<String> _selected = {};
   /// 拖动多选：长按起手，手指划过哪些格子就选中/取消哪些。
   bool _dragSelectAdd = true;
+  bool _dragArmed = false;
+  Timer? _armTimer;
+  String? _pressUuid;
+  double _pressMoved = 0;
   final Map<String, GlobalKey> _tileKeys = {};
 
   @override
@@ -200,16 +205,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-              child: Text(
-                '注意：iOS系统不支持后台挂载缓存',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: CopyStyle.subColor(context),
-                ),
-              ),
-            ),
             ListTile(
               leading: const Icon(Icons.checklist),
               title: const Text('下載選中', style: TextStyle(fontSize: 14)),
@@ -259,12 +254,56 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     }
   }
 
-  /// 长按起手：记住这一格是「选中」还是「取消」，后面划过的一律同向。
-  void _dragSelectStart(Offset global) {
-    final uuid = _chapterUuidAt(global);
-    if (uuid == null) return;
-    _dragSelectAdd = !_selected.contains(uuid);
-    _applyDragSelect(uuid);
+  /// 按住 ~150ms 后进入拖动选择；没到就抬手算点击，快速滑动则让列表正常滚动。
+  static const _dragArmDelay = Duration(milliseconds: 150);
+
+  void _onTilePointerDown(String uuid, Offset global) {
+    if (!_selecting) return;
+    _armTimer?.cancel();
+    _pressUuid = uuid;
+    _pressMoved = 0;
+    _armTimer = Timer(_dragArmDelay, () {
+      if (!mounted || _pressUuid != uuid) return;
+      _dragSelectAdd = !_selected.contains(uuid);
+      _applyDragSelect(uuid);
+      setState(() => _dragArmed = true);
+    });
+  }
+
+  void _onTilePointerMove(Offset global, Offset delta) {
+    if (!_selecting) return;
+    _pressMoved += delta.distance;
+    if (_dragArmed) {
+      _dragSelectUpdate(global);
+    } else if (_pressMoved > 8) {
+      // 先动了，说明是想滚动列表，别进入选择
+      _armTimer?.cancel();
+    }
+  }
+
+  void _onTilePointerUp() {
+    final armed = _dragArmed;
+    _armTimer?.cancel();
+    final pressed = _pressUuid;
+    _pressUuid = null;
+    if (armed) {
+      setState(() => _dragArmed = false);
+      return;
+    }
+    // 没进入拖动，且基本没移动 = 正常的点击勾选
+    if (pressed != null && _pressMoved <= 8) {
+      setState(() {
+        _selected.contains(pressed)
+            ? _selected.remove(pressed)
+            : _selected.add(pressed);
+      });
+    }
+  }
+
+  void _onTilePointerCancel() {
+    _armTimer?.cancel();
+    _pressUuid = null;
+    if (_dragArmed) setState(() => _dragArmed = false);
   }
 
   void _dragSelectUpdate(Offset global) {
@@ -293,6 +332,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       if (rect.contains(global)) return entry.key;
     }
     return null;
+  }
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
   }
 
   void _confirmSelection() {
@@ -629,6 +674,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final headerHeight = math.min(width * 0.6, 240.0);
 
     return CustomScrollView(
+      physics: _dragArmed ? const NeverScrollableScrollPhysics() : null,
       slivers: [
         SliverToBoxAdapter(
           child: Stack(
@@ -934,41 +980,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                         (source.uuid == _readChapterUuid ||
                             source.name == _readChapterName);
                     final picked = _selected.contains(source.uuid);
-                    return GestureDetector(
-                      key: _tileKeys.putIfAbsent(
-                        source.uuid,
-                        () => GlobalKey(),
-                      ),
+                    final tile = GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        if (_selecting) {
-                          setState(() {
-                            picked
-                                ? _selected.remove(source.uuid)
-                                : _selected.add(source.uuid);
-                          });
-                          return;
-                        }
-                        _openChapter(source);
-                      },
-                      onLongPressStart: _selecting
-                          ? (d) => _dragSelectStart(d.globalPosition)
-                          : null,
-                      onLongPressMoveUpdate: _selecting
-                          ? (d) => _dragSelectUpdate(d.globalPosition)
-                          : null,
-                      onLongPress: _selecting
-                          ? null
-                          : () {
-                              final comic = _comic;
-                              if (comic == null) return;
-                              OfflineStore.instance.enqueue(comic, [source]);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('開始緩存：${source.name}'),
-                                ),
-                              );
-                            },
+                      onTap: _selecting ? null : () => _openChapter(source),
                       child: Container(
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1019,6 +1033,23 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                           ],
                         ),
                       ),
+                    );
+                    final key = _tileKeys.putIfAbsent(
+                      source.uuid,
+                      () => GlobalKey(),
+                    );
+                    if (!_selecting) {
+                      return KeyedSubtree(key: key, child: tile);
+                    }
+                    return Listener(
+                      key: key,
+                      onPointerDown: (e) =>
+                          _onTilePointerDown(source.uuid, e.position),
+                      onPointerMove: (e) =>
+                          _onTilePointerMove(e.position, e.delta),
+                      onPointerUp: (_) => _onTilePointerUp(),
+                      onPointerCancel: (_) => _onTilePointerCancel(),
+                      child: tile,
                     );
                   }, childCount: _chapters.length),
                 ),
