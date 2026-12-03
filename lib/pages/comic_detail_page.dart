@@ -48,6 +48,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       if (total > 0) {
         final tail = await _api.chapters(
           widget.pathWord,
+          group: _group,
           limit: 3,
           offset: total >= 3 ? total - 3 : 0,
         );
@@ -80,6 +81,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   List<ChapterGroup> _groups = const [];
   String _group = 'default';
   bool _chapterBusy = false;
+  bool _loadingMore = false;
+  int _chaptersTotal = 0;
+  static const _chapterPageSize = 100;
   final Map<String, ({List<Chapter> list, int total})> _chaptersByGroup = {};
   /// 拖动多选：长按起手，手指划过哪些格子就选中/取消哪些。
   bool _dragSelectAdd = true;
@@ -235,20 +239,22 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
     if (!mounted) return;
     if (choice == 'all') {
-      if (pending == 0) {
+      // 分页时 _chapters 只有前 100 话，先把整组拉全再入队
+      final all = _hasMoreChapters ? await _loadAllChapters() : _chapters;
+      if (!mounted) return;
+      final rest = all
+          .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
+          .toList();
+      if (rest.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('全部章節都已緩存')),
         );
         return;
       }
-      store.enqueue(
-        comic,
-        _chapters
-            .where((c) => !store.isDownloaded(widget.pathWord, c.uuid))
-            .toList(),
-      );
+      store.enqueue(comic, rest);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已加入緩存：$pending 話')),
+        SnackBar(content: Text('已加入緩存：${rest.length} 話')),
       );
     } else if (choice == 'pick') {
       setState(() {
@@ -403,7 +409,11 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           ),
           const Spacer(),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
+              if (_selected.isEmpty && _hasMoreChapters) {
+                await _loadAllChapters();
+              }
+              if (!mounted) return;
               setState(() {
                 if (_selected.length == selectable) {
                   _selected.clear();
@@ -521,6 +531,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       _comic = comic ?? _comic;
       _groups = groups;
       _chapters = chapterData?.list ?? const [];
+      _chaptersTotal = chapterData?.total ?? 0;
       _chapterError = chapterError;
       _error = (comic == null && _comic == null) ? (detailError ?? '详情加载失败') : null;
       _loading = false;
@@ -528,11 +539,18 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     _loadLastUpdate(chapterData);
   }
 
-  /// 分组切换：默認 / 单行本 / 全彩版，横向排一行，选中项用品牌色。
+  /// 分组切换：白底 + 灰边的小方块，底部留出一段空白，不贴着下面的分隔线。
   Widget _buildGroupTabs(BuildContext context) {
-    return Container(
-      color: CopyStyle.sectionBg(context),
-      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 10, CopyStyle.hPad, 0),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final boxBg = dark ? const Color(0xFF232323) : Colors.white;
+    final boxBorder = dark ? const Color(0xFF3D3D3D) : const Color(0xFFDDDDDD);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        CopyStyle.hPad,
+        12,
+        CopyStyle.hPad,
+        14,
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -545,24 +563,21 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   onTap: () => _switchGroup(g.pathWord),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                      horizontal: 11,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: g.pathWord == _group
-                          ? CopyStyle.brand.withValues(alpha: 0.16)
-                          : CopyStyle.chapterBg(context),
-                      borderRadius: BorderRadius.circular(4),
+                      color: boxBg,
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: g.pathWord == _group
-                            ? CopyStyle.brand.withValues(alpha: 0.7)
-                            : CopyStyle.chapterBorder(context),
+                            ? CopyStyle.brand.withValues(alpha: 0.65)
+                            : boxBorder,
+                        width: 1,
                       ),
                     ),
                     child: Text(
-                      g.count > 0
-                          ? '${g.name}（${g.count}）'
-                          : g.name,
+                      g.count > 0 ? '${g.name}（${g.count}）' : g.name,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: g.pathWord == _group
@@ -591,14 +606,61 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
 
   /// 拉某一组的章节列表，并给每话标上分组信息（缓存命名要用）。
   Future<({List<Chapter> list, int total})> _fetchChapters(
-    String group,
-  ) async {
-    final data = await _api.chapters(widget.pathWord, group: group);
+    String group, {
+    int offset = 0,
+  }) async {
+    final data = await _api.chapters(
+      widget.pathWord,
+      group: group,
+      limit: _chapterPageSize,
+      offset: offset,
+    );
     final name = _groupNameOf(group);
     final tagged = data.list.map((c) => c.withGroup(group, name)).toList();
     final rec = (list: tagged, total: data.total);
-    _chaptersByGroup[group] = rec;
+    if (offset == 0) _chaptersByGroup[group] = rec;
     return rec;
+  }
+
+  bool get _hasMoreChapters =>
+      _chaptersTotal > 0 && _chapters.length < _chaptersTotal;
+
+  /// 滚到底部继续拉下一批章节（接口按 100 一页，300 多话的漫画不会被截断）
+  Future<void> _loadMoreChapters() async {
+    if (_loadingMore || !_hasMoreChapters) return;
+    final group = _group;
+    setState(() => _loadingMore = true);
+    try {
+      final rec = await _fetchChapters(group, offset: _chapters.length);
+      if (!mounted || group != _group) return;
+      final seen = _chapters.map((c) => c.uuid).toSet();
+      final more = rec.list.where((c) => !seen.contains(c.uuid)).toList();
+      setState(() {
+        _chapters = [..._chapters, ...more];
+        _chaptersTotal = rec.total;
+        _loadingMore = false;
+        // 接口没给新东西就当到底了，避免死循环
+        if (more.isEmpty) _chaptersTotal = _chapters.length;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// 一次把这一组的所有章节拉完（全部緩存 / 全選要用）
+  Future<List<Chapter>> _loadAllChapters() async {
+    var list = [..._chapters];
+    var guard = 0;
+    while (list.length < _chaptersTotal && guard < 10) {
+      guard++;
+      final rec = await _fetchChapters(_group, offset: list.length);
+      final seen = list.map((c) => c.uuid).toSet();
+      final more = rec.list.where((c) => !seen.contains(c.uuid)).toList();
+      if (more.isEmpty) break;
+      list = [...list, ...more];
+    }
+    if (mounted) setState(() => _chapters = list);
+    return list;
   }
 
   Future<void> _switchGroup(String group) async {
@@ -609,10 +671,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       _selected.clear();
       _chapterError = null;
       _chapters = const [];
+      _chaptersTotal = 0;
     });
     final cached = _chaptersByGroup[group];
     if (cached != null) {
-      setState(() => _chapters = cached.list);
+      setState(() {
+        _chapters = cached.list;
+        _chaptersTotal = cached.total;
+      });
       _loadLastUpdate(cached);
       return;
     }
@@ -622,6 +688,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       if (!mounted || _group != group) return;
       setState(() {
         _chapters = data.list;
+        _chaptersTotal = data.total;
         _chapterBusy = false;
       });
       _loadLastUpdate(data);
@@ -801,7 +868,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final width = MediaQuery.of(context).size.width;
     final headerHeight = math.min(width * 0.6, 240.0);
 
-    return CustomScrollView(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.metrics.extentAfter < 600) {
+          _loadMoreChapters();
+        }
+        return false;
+      },
+      child: CustomScrollView(
       physics: _dragArmed ? const NeverScrollableScrollPhysics() : null,
       slivers: [
         SliverToBoxAdapter(
@@ -1188,6 +1262,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           child: SizedBox(height: 24 + MediaQuery.of(context).padding.bottom),
         ),
       ],
+      ),
     );
   }
 }
