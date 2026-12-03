@@ -206,6 +206,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     final choice = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: CopyStyle.sectionBg(context),
+      barrierColor: Theme.of(context).brightness == Brightness.dark
+          ? Colors.black54
+          : Colors.black26,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
       ),
@@ -787,7 +790,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: CopyStyle.pageBg(context),
+      backgroundColor: CopyStyle.sectionBg(context),
       appBar: AppBar(
         title: Text(_comic?.name ?? '漫畫詳情'),
         actions: [
@@ -1135,7 +1138,6 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         SliverToBoxAdapter(
           child: Container(
             color: CopyStyle.sectionBg(context),
-            margin: const EdgeInsets.only(top: CopyStyle.gridGap),
             child: CopySectionHeader(
               title:
                   '章節列表（${_chaptersTotal > 0 ? _chaptersTotal : _chapters.length}）',

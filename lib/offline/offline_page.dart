@@ -274,11 +274,24 @@ class _OfflinePageState extends State<OfflinePage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: CopyStyle.sectionBg(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
       ),
-      builder: (ctx) => SizedBox(
+      builder: (ctx) => AnimatedBuilder(
+        animation: OfflineStore.instance,
+        builder: (ctx, _) {
+          // 删完可能整本都没了，这里从 store 里重新取当前状态
+          final current = OfflineStore.instance.comics
+              .where((c) => c.pathWord == comic.pathWord)
+              .firstOrNull;
+          if (current == null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted) Navigator.of(ctx).maybePop();
+            });
+            return const SizedBox.shrink();
+          }
+          return SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.6,
         child: Column(
           children: [
@@ -288,7 +301,7 @@ class _OfflinePageState extends State<OfflinePage> {
                 children: [
                   Expanded(
                     child: Text(
-                      comic.name,
+                      current.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -306,9 +319,9 @@ class _OfflinePageState extends State<OfflinePage> {
             ),
             Expanded(
               child: ListView.builder(
-                itemCount: comic.chapters.length,
+                itemCount: current.chapters.length,
                 itemBuilder: (_, i) {
-                  final chapters = comic.chapters.values.toList()
+                  final chapters = current.chapters.values.toList()
                     ..sort((a, b) => a.index.compareTo(b.index));
                   final chapter = chapters[i];
                   final cover = covers[chapter.uuid];
@@ -348,10 +361,10 @@ class _OfflinePageState extends State<OfflinePage> {
                       Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => ReaderPage(
-                            pathWord: comic.pathWord,
+                            pathWord: current.pathWord,
                             chapterUuid: chapter.uuid,
                             chapterName: chapter.name,
-                            comicName: comic.name,
+                            comicName: current.name,
                             offlineOnly: true,
                           ),
                         ),
@@ -373,10 +386,9 @@ class _OfflinePageState extends State<OfflinePage> {
                         );
                         if (!ok) return;
                         await OfflineStore.instance.deleteChapter(
-                          comic.pathWord,
+                          current.pathWord,
                           chapter.uuid,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).maybePop();
                       },
                     ),
                   );
@@ -385,6 +397,8 @@ class _OfflinePageState extends State<OfflinePage> {
             ),
           ],
         ),
+      );
+        },
       ),
     );
   }
