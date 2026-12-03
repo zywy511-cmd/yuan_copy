@@ -75,6 +75,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   /// 章节多选缓存模式：点「下載」→ 選「下載選中」后进入，格子上出现勾选框。
   bool _selecting = false;
   final Set<String> _selected = {};
+  /// 拖动多选：长按起手，手指划过哪些格子就选中/取消哪些。
+  bool _dragSelectAdd = true;
+  final Map<String, GlobalKey> _tileKeys = {};
 
   @override
   void initState() {
@@ -197,14 +200,15 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.download_for_offline_outlined),
-              title: const Text('全部緩存', style: TextStyle(fontSize: 14)),
-              subtitle: Text(
-                '把還沒緩存的 $pending 話全部下載',
-                style: const TextStyle(fontSize: 11),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                '注意：iOS系统不支持后台挂载缓存',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: CopyStyle.subColor(context),
+                ),
               ),
-              onTap: () => Navigator.of(ctx).pop('all'),
             ),
             ListTile(
               leading: const Icon(Icons.checklist),
@@ -214,6 +218,15 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                 style: TextStyle(fontSize: 11),
               ),
               onTap: () => Navigator.of(ctx).pop('pick'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.download_for_offline_outlined),
+              title: const Text('全部緩存', style: TextStyle(fontSize: 14)),
+              subtitle: Text(
+                '把還沒緩存的 $pending 話全部下載',
+                style: const TextStyle(fontSize: 11),
+              ),
+              onTap: () => Navigator.of(ctx).pop('all'),
             ),
             const SizedBox(height: 8),
           ],
@@ -244,6 +257,42 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         _selected.clear();
       });
     }
+  }
+
+  /// 长按起手：记住这一格是「选中」还是「取消」，后面划过的一律同向。
+  void _dragSelectStart(Offset global) {
+    final uuid = _chapterUuidAt(global);
+    if (uuid == null) return;
+    _dragSelectAdd = !_selected.contains(uuid);
+    _applyDragSelect(uuid);
+  }
+
+  void _dragSelectUpdate(Offset global) {
+    final uuid = _chapterUuidAt(global);
+    if (uuid == null) return;
+    _applyDragSelect(uuid);
+  }
+
+  void _applyDragSelect(String uuid) {
+    final has = _selected.contains(uuid);
+    if (_dragSelectAdd && !has) {
+      setState(() => _selected.add(uuid));
+    } else if (!_dragSelectAdd && has) {
+      setState(() => _selected.remove(uuid));
+    }
+  }
+
+  /// 手指当前落在哪个格子上（按已构建格子的实际矩形判断）。
+  String? _chapterUuidAt(Offset global) {
+    for (final entry in _tileKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (rect.contains(global)) return entry.key;
+    }
+    return null;
   }
 
   void _confirmSelection() {
@@ -886,6 +935,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                             source.name == _readChapterName);
                     final picked = _selected.contains(source.uuid);
                     return GestureDetector(
+                      key: _tileKeys.putIfAbsent(
+                        source.uuid,
+                        () => GlobalKey(),
+                      ),
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         if (_selecting) {
@@ -898,6 +951,12 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                         }
                         _openChapter(source);
                       },
+                      onLongPressStart: _selecting
+                          ? (d) => _dragSelectStart(d.globalPosition)
+                          : null,
+                      onLongPressMoveUpdate: _selecting
+                          ? (d) => _dragSelectUpdate(d.globalPosition)
+                          : null,
                       onLongPress: _selecting
                           ? null
                           : () {
