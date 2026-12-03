@@ -43,9 +43,9 @@ class CopyStyle {
   static Color chipBg(BuildContext c) =>
       _dark(c) ? const Color(0xFF262626) : const Color(0xFFF5F6F7);
 
-  /// 章节格子的底色：比 chipBg 更实，和页面底色拉开对比（原来几乎看不出边框）
+  /// 章节格子的底色：白底（深色主题用深灰），靠描边区分边界
   static Color chapterBg(BuildContext c) =>
-      _dark(c) ? const Color(0xFF2C2C2C) : const Color(0xFFE9EEF4);
+      _dark(c) ? const Color(0xFF2C2C2C) : Colors.white;
 
   /// 章节格子的描边：常驻一条细边，格子边界清楚
   static Color chapterBorder(BuildContext c) =>

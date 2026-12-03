@@ -1254,7 +1254,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   fontWeight: read
                                       ? FontWeight.w600
                                       : FontWeight.w400,

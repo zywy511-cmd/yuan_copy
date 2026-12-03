@@ -782,10 +782,6 @@ class _ReaderPageState extends State<ReaderPage> {
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  _current?.index != null ? '第 ${_current!.index + 1} 話' : '',
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                ),
                 InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: () => showChapterCommentsSheet(
@@ -800,14 +796,14 @@ class _ReaderPageState extends State<ReaderPage> {
                         Icon(
                           Icons.chat_bubble_outline,
                           color: Colors.white70,
-                          size: 15,
+                          size: 18,
                         ),
-                        SizedBox(width: 4),
+                        SizedBox(width: 5),
                         Text(
                           '評論',
                           style: TextStyle(
                             color: Colors.white70,
-                            fontSize: 11,
+                            fontSize: 14,
                           ),
                         ),
                       ],
