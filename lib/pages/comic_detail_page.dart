@@ -76,6 +76,11 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   /// 章节多选缓存模式：点「下載」→ 選「下載選中」后进入，格子上出现勾选框。
   bool _selecting = false;
   final Set<String> _selected = {};
+  /// 分组（默認 / 单行本 / 全彩版…）与每组章节缓存
+  List<ChapterGroup> _groups = const [];
+  String _group = 'default';
+  bool _chapterBusy = false;
+  final Map<String, ({List<Chapter> list, int total})> _chaptersByGroup = {};
   /// 拖动多选：长按起手，手指划过哪些格子就选中/取消哪些。
   bool _dragSelectAdd = true;
   bool _dragArmed = false;
@@ -472,10 +477,25 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       detailError = e;
     }
 
+    // 分组：接口给了几组就显示几个标签；历史记录停在哪个分组就先进哪个
+    final groups = comic?.groups ?? const <ChapterGroup>[];
+    if (groups.isNotEmpty) {
+      if (!groups.any((g) => g.pathWord == _group)) {
+        _group = groups.first.pathWord;
+      }
+      final hist = await HistoryStore.load();
+      final hit = hist.where((e) => e.pathWord == widget.pathWord).firstOrNull;
+      final histGroup = hit?.chapterGroup ?? '';
+      if (histGroup.isNotEmpty &&
+          groups.any((g) => g.pathWord == histGroup)) {
+        _group = histGroup;
+      }
+    }
+
     ({List<Chapter> list, int total})? chapterData;
     Object? chapterError;
     try {
-      chapterData = await _api.chapters(widget.pathWord);
+      chapterData = await _fetchChapters(_group);
     } catch (e) {
       chapterError = e;
     }
@@ -499,12 +519,119 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     }
     setState(() {
       _comic = comic ?? _comic;
+      _groups = groups;
       _chapters = chapterData?.list ?? const [];
       _chapterError = chapterError;
       _error = (comic == null && _comic == null) ? (detailError ?? '详情加载失败') : null;
       _loading = false;
     });
     _loadLastUpdate(chapterData);
+  }
+
+  /// 分组切换：默認 / 单行本 / 全彩版，横向排一行，选中项用品牌色。
+  Widget _buildGroupTabs(BuildContext context) {
+    return Container(
+      color: CopyStyle.sectionBg(context),
+      padding: const EdgeInsets.fromLTRB(CopyStyle.hPad, 10, CopyStyle.hPad, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final g in _groups)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _switchGroup(g.pathWord),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: g.pathWord == _group
+                          ? CopyStyle.brand.withValues(alpha: 0.16)
+                          : CopyStyle.chapterBg(context),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: g.pathWord == _group
+                            ? CopyStyle.brand.withValues(alpha: 0.7)
+                            : CopyStyle.chapterBorder(context),
+                      ),
+                    ),
+                    child: Text(
+                      g.count > 0
+                          ? '${g.name}（${g.count}）'
+                          : g.name,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: g.pathWord == _group
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: g.pathWord == _group
+                            ? CopyStyle.brand
+                            : CopyStyle.titleColor(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _groupNameOf(String g) {
+    for (final x in _groups) {
+      if (x.pathWord == g) return x.name;
+    }
+    return '';
+  }
+
+  /// 拉某一组的章节列表，并给每话标上分组信息（缓存命名要用）。
+  Future<({List<Chapter> list, int total})> _fetchChapters(
+    String group,
+  ) async {
+    final data = await _api.chapters(widget.pathWord, group: group);
+    final name = _groupNameOf(group);
+    final tagged = data.list.map((c) => c.withGroup(group, name)).toList();
+    final rec = (list: tagged, total: data.total);
+    _chaptersByGroup[group] = rec;
+    return rec;
+  }
+
+  Future<void> _switchGroup(String group) async {
+    if (group == _group) return;
+    setState(() {
+      _group = group;
+      _selecting = false;
+      _selected.clear();
+      _chapterError = null;
+      _chapters = const [];
+    });
+    final cached = _chaptersByGroup[group];
+    if (cached != null) {
+      setState(() => _chapters = cached.list);
+      _loadLastUpdate(cached);
+      return;
+    }
+    setState(() => _chapterBusy = true);
+    try {
+      final data = await _fetchChapters(group);
+      if (!mounted || _group != group) return;
+      setState(() {
+        _chapters = data.list;
+        _chapterBusy = false;
+      });
+      _loadLastUpdate(data);
+    } catch (e) {
+      if (!mounted || _group != group) return;
+      setState(() {
+        _chapterBusy = false;
+        _chapterError = e;
+      });
+    }
   }
 
   /// 拉一次评论总数，只用于「評論 N」按钮上的数字。
@@ -535,6 +662,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           chapterUuid: chapter.uuid,
           chapterName: chapter.name,
           comicName: _comic?.name ?? '',
+          chapterGroup: chapter.group,
         ),
       ),
     );
@@ -897,6 +1025,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   ),
           ),
         ),
+        if (_groups.length > 1)
+          SliverToBoxAdapter(child: _buildGroupTabs(context)),
         SliverToBoxAdapter(
           child: Container(
             color: CopyStyle.sectionBg(context),
@@ -938,7 +1068,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                           message: '章節加載失敗：$_chapterError',
                           onRetry: _load,
                         )
-                      : _loading
+                      : (_loading || _chapterBusy)
                       ? Padding(
                           padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Column(

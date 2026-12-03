@@ -24,6 +24,7 @@ class ReaderPage extends StatefulWidget {
     required this.chapterUuid,
     this.chapterName = '',
     this.comicName = '',
+    this.chapterGroup = '',
     this.offlineOnly = false,
   });
 
@@ -31,6 +32,8 @@ class ReaderPage extends StatefulWidget {
   final String chapterUuid;
   final String chapterName;
   final String comicName;
+  /// 这一话所属分组，用于记住「繼續閱讀」停在哪个分组
+  final String chapterGroup;
 
   /// 只读本地缓存：从「離線漫畫」进来时开启。
   /// 不会去请求任何没缓存的章节，也不会弹网络错误。
@@ -221,6 +224,7 @@ class _ReaderPageState extends State<ReaderPage> {
         comicName: widget.comicName,
         chapterName: _name,
         chapterUuid: _chapters.last.uuid,
+        chapterGroup: widget.chapterGroup,
       );
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _pageIndex = 0;
@@ -270,6 +274,7 @@ class _ReaderPageState extends State<ReaderPage> {
             comicName: widget.comicName,
             chapterName: ch.name,
             chapterUuid: ch.uuid,
+            chapterGroup: widget.chapterGroup,
           );
         });
       }

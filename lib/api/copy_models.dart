@@ -41,6 +41,50 @@ int _asInt(dynamic v, [int fallback = 0]) {
   return int.tryParse(v?.toString() ?? '') ?? fallback;
 }
 
+/// 详情接口返回的「分組」：默認 / 單行本 / 全彩版…
+class ChapterGroup {
+  const ChapterGroup({
+    required this.pathWord,
+    required this.name,
+    this.count = 0,
+  });
+
+  final String pathWord; // default / tankobon / karapeji
+  final String name; // 默認 / 单行本 / 全彩版
+  final int count;
+
+  bool get isDefault => pathWord == 'default';
+
+  factory ChapterGroup.fromJson(MapEntry<String, dynamic> entry) {
+    final v = entry.value;
+    if (v is! Map) {
+      return ChapterGroup(pathWord: entry.key, name: entry.key);
+    }
+    return ChapterGroup(
+      pathWord: v['path_word']?.toString() ?? entry.key,
+      name: v['name']?.toString() ?? entry.key,
+      count: _asInt(v['count']),
+    );
+  }
+}
+
+List<ChapterGroup> _parseGroups(dynamic raw) {
+  if (raw is! Map) return const [];
+  final list = raw.entries
+      .where((e) => e.value is Map || e.value is String)
+      .map((e) => ChapterGroup.fromJson(MapEntry<String, dynamic>(
+        e.key.toString(),
+        e.value,
+      )))
+      .toList();
+  // 默认组排最前
+  list.sort((a, b) {
+    if (a.isDefault == b.isDefault) return a.count >= b.count ? -1 : 1;
+    return a.isDefault ? -1 : 1;
+  });
+  return list;
+}
+
 class Comic {
   const Comic({
     this.uuid,
@@ -56,6 +100,7 @@ class Comic {
     this.datetimeUpdated,
     this.freeTypeDisplay = '',
     this.isCollect = false,
+    this.groups = const [],
   });
 
   final String? uuid;
@@ -71,6 +116,8 @@ class Comic {
   final String? datetimeUpdated;
   final String freeTypeDisplay;
   final bool isCollect;
+  /// 只有详情接口才有；列表接口用不到，默认空。
+  final List<ChapterGroup> groups;
 
   String get authorText => authors.map((a) => a.name).join(' / ');
 
@@ -101,14 +148,35 @@ class Comic {
           ? (freeType['display']?.toString() ?? '')
           : '',
       isCollect: json['is_collect'] == true,
+      groups: _parseGroups(json['groups']),
     );
   }
 
-  /// 详情接口把漫画对象放在 `results.comic` 里，且多带一层 `groups`。
+  /// 详情接口把漫画对象放在 `results.comic` 里，`groups` 挂在 `results` 同级。
   factory Comic.fromDetailJson(Map<String, dynamic> json) {
+    final groups = _parseGroups(json['groups']);
     final comic = json['comic'];
-    if (comic is! Map) return Comic.fromJson(json);
-    return Comic.fromJson(Map<String, dynamic>.from(comic));
+    if (comic is! Map) {
+      final plain = Comic.fromJson(json);
+      return plain;
+    }
+    final base = Comic.fromJson(Map<String, dynamic>.from(comic));
+    return Comic(
+      uuid: base.uuid,
+      name: base.name,
+      pathWord: base.pathWord,
+      cover: base.cover,
+      popular: base.popular,
+      authors: base.authors,
+      themes: base.themes,
+      brief: base.brief,
+      statusName: base.statusName,
+      lastChapterName: base.lastChapterName,
+      datetimeUpdated: base.datetimeUpdated,
+      freeTypeDisplay: base.freeTypeDisplay,
+      isCollect: base.isCollect,
+      groups: groups.isEmpty ? base.groups : groups,
+    );
   }
 
   Map<String, dynamic> toJson() => {
@@ -242,6 +310,8 @@ class Chapter {
     this.datetimeCreated,
     this.prev,
     this.next,
+    this.group = 'default',
+    this.groupName = '',
   });
 
   final String uuid;
@@ -251,6 +321,23 @@ class Chapter {
   final String? datetimeCreated;
   final String? prev;
   final String? next;
+  /// 属于哪个分组（default / tankobon / karapeji…）
+  final String group;
+  /// 分组显示名（默認 / 单行本 / 全彩版）
+  final String groupName;
+
+  /// 标上分组信息，缓存命名要用。
+  Chapter withGroup(String group, String groupName) => Chapter(
+    uuid: uuid,
+    index: index,
+    name: name,
+    size: size,
+    datetimeCreated: datetimeCreated,
+    prev: prev,
+    next: next,
+    group: group,
+    groupName: groupName,
+  );
 
   factory Chapter.fromJson(Map<String, dynamic> json) => Chapter(
     uuid: json['uuid']?.toString() ?? '',

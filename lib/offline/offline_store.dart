@@ -29,6 +29,7 @@ class OfflineTask {
     required this.chapterUuid,
     required this.chapterName,
     required this.index,
+    this.groupName = '',
   });
 
   final String pathWord;
@@ -36,6 +37,8 @@ class OfflineTask {
   final String chapterUuid;
   final String chapterName;
   final int index;
+  /// 非默认分组的显示名（单行本 / 全彩版），用来给缓存里的章节名加前缀
+  final String groupName;
 
   OfflineTaskStatus status = OfflineTaskStatus.pending;
   int completed = 0;
@@ -394,6 +397,8 @@ class OfflineStore extends ChangeNotifier {
         chapterUuid: chapter.uuid,
         chapterName: chapter.name,
         index: chapter.index,
+        // 默认分组不加前缀，单行本/全彩版要标出来
+        groupName: chapter.group == 'default' ? '' : chapter.groupName,
       );
       _queued.add(key);
       fresh.add(task);
@@ -560,10 +565,15 @@ class OfflineStore extends ChangeNotifier {
       throw HttpException('下載失敗（$failed 張）');
     }
 
+    final baseName = detail.name.isNotEmpty ? detail.name : task.chapterName;
+    final savedName = task.groupName.isEmpty
+        ? baseName
+        : '${task.groupName} $baseName';
+
     // 页面顺序写成 001/002…，阅读器按文件名排序
     await File('${dir.path}/chapter.json').writeAsString(
       jsonEncode({
-        'name': detail.name.isNotEmpty ? detail.name : task.chapterName,
+        'name': savedName,
         'index': detail.index,
         'page_count': urls.length,
         'bytes': bytes,
@@ -584,7 +594,7 @@ class OfflineStore extends ChangeNotifier {
     );
     comic.chapters[task.chapterUuid] = OfflineChapter(
       uuid: task.chapterUuid,
-      name: detail.name.isNotEmpty ? detail.name : task.chapterName,
+      name: savedName,
       index: detail.index,
       pageCount: urls.length,
       bytes: bytes,
