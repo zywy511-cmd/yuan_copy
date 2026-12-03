@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +9,7 @@ import '../offline/offline_page.dart';
 import '../offline/offline_store.dart';
 import '../theme/copy_theme.dart';
 import '../state/auth.dart';
+import '../state/offline_gate.dart';
 import '../utils/last_viewed.dart';
 import 'login_page.dart';
 import 'history_page.dart';
@@ -20,6 +23,46 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
+  int _unlockTaps = 0;
+  Timer? _unlockTimer;
+
+  /// 右上角连点三下（每次间隔 900ms 内）开关缓存按钮
+  void _onUnlockTap() {
+    _unlockTimer?.cancel();
+    _unlockTaps += 1;
+    _unlockTimer = Timer(const Duration(milliseconds: 900), () {
+      _unlockTaps = 0;
+    });
+    if (_unlockTaps >= 3) {
+      _unlockTaps = 0;
+      _unlockTimer?.cancel();
+      _openOfflineCacheEntry();
+    }
+  }
+
+  Future<void> _openOfflineCacheEntry() async {
+    final on = await OfflineGate.toggle();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(on ? '已打開本地緩存' : '已關閉本地緩存'),
+        content: Text(
+          on
+              ? '漫畫詳情頁會顯示「下載」按鈕。無需重啟 App，返回到詳情頁即可看到。'
+              : '漫畫詳情頁的「下載」按鈕已隱藏。已緩存的漫畫仍然可以在「離線漫畫」裡閱讀。',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   bool _busy = false;
 
   @override
@@ -33,6 +76,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
+    _unlockTimer?.cancel();
     OfflineStore.instance.removeListener(_offlineChanged);
     super.dispose();
   }
@@ -114,7 +158,22 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: CopyStyle.pageBg(context),
-      appBar: AppBar(title: const Text('我的')),
+      appBar: AppBar(
+        title: const Text('我的'),
+        actions: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _onUnlockTap,
+            child: const SizedBox(
+              width: 48,
+              height: kToolbarHeight,
+              child: Center(
+                child: Icon(Icons.more_horiz, size: 18, color: Colors.white70),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: ListView(
         children: [
           AnimatedBuilder(

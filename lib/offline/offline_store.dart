@@ -16,7 +16,8 @@ const bool kOfflineCacheEnabled = true;
 /// 详情页「下載」按钮是否显示。
 /// 想暂时藏起来就先置 false（缓存引擎、离线漫画页、已缓存章节的阅读都不受影响），
 /// 以后要恢复只改回 true 即可。
-const bool kOfflineDownloadEntryVisible = true;
+/// 详情页缓存入口不再用编译期开关，改由「我的」右上角连点三下控制
+/// （见 lib/state/offline_gate.dart）。
 
 /// 单话缓存任务状态
 enum OfflineTaskStatus { pending, active, done, failed }

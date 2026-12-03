@@ -4,12 +4,14 @@ import 'api/copy_api.dart';
 import 'offline/offline_store.dart';
 import 'pages/root_page.dart';
 import 'state/auth.dart';
+import 'state/offline_gate.dart';
 import 'theme/copy_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // 离线缓存目录后台预热，不阻塞启动
   OfflineStore.instance.init();
+  OfflineGate.load();
   runApp(const CopyMangaApp());
 }
 
