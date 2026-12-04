@@ -196,16 +196,23 @@ class MangaBanner {
   const MangaBanner({
     required this.cover,
     required this.brief,
+    this.type = 0,
     this.comic,
   });
 
   final String cover;
   final String brief;
+
+  /// 官方的横幅分两种：1 = 漫畫橫幅，其余（0 等）是活動/推廣等與漫畫無關的圖。
+  final int type;
   final Comic? comic;
 
   factory MangaBanner.fromJson(Map<String, dynamic> json) => MangaBanner(
     cover: json['cover']?.toString() ?? '',
     brief: json['brief']?.toString() ?? '',
+    type: json['type'] is int
+        ? json['type'] as int
+        : int.tryParse(json['type']?.toString() ?? '') ?? 0,
     comic: json['comic'] is Map
         ? Comic.fromJson(Map<String, dynamic>.from(json['comic'] as Map))
         : null,
@@ -258,12 +265,7 @@ class CopyHome {
   final List<MangaTopic> topics;
 
   factory CopyHome.fromJson(Map<String, dynamic> json) => CopyHome(
-    banners: (json['banners'] as List?)
-            ?.whereType<Map>()
-            .map((e) => MangaBanner.fromJson(Map<String, dynamic>.from(e)))
-            .where((b) => b.cover.isNotEmpty)
-            .toList() ??
-        const [],
+    banners: _banners(json['banners']),
     recComics: _section(json['recComics']),
     rankDayComics: _section(json['rankDayComics']),
     rankWeekComics: _section(json['rankWeekComics']),
@@ -282,6 +284,21 @@ class CopyHome {
                   .toList())
         : const [],
   );
+
+  /// 官方横幅里混着活動/推廣圖（type != 1），跟 Kira 一样只保留漫畫橫幅；
+  /// 只有接口完全没给 type 时才退化为「有封面就算」。
+  static List<MangaBanner> _banners(dynamic raw) {
+    if (raw is! List) return const [];
+    final all = raw
+        .whereType<Map>()
+        .map((e) => MangaBanner.fromJson(Map<String, dynamic>.from(e)))
+        .where((b) => b.cover.isNotEmpty)
+        .toList();
+    if (all.isEmpty) return const [];
+    final hasType = raw.whereType<Map>().any((e) => e['type'] != null);
+    if (!hasType) return all;
+    return all.where((b) => b.type == 1).toList();
+  }
 
   /// 兼容两种结构：`{list:[{comic:{...}}]}` 与 `[{comic:{...}}]` 裸数组。
   static List<Comic> _section(dynamic section) {

@@ -295,10 +295,7 @@ class _HomePageState extends State<HomePage> {
         if (home.banners.isNotEmpty)
           SliverToBoxAdapter(
             child: _CopyBannerCarousel(
-              // 首页横幅只露出最后 10 条
-              items: home.banners.length > 10
-                  ? home.banners.sublist(home.banners.length - 10)
-                  : home.banners,
+              items: home.banners,
               onTap: (comic) {
                 if (comic != null) _openComic(comic);
               },
