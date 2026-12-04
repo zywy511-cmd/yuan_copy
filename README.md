@@ -1,4 +1,4 @@
-# copymanga（拷贝漫画 iOS 重构版）
+# c版）
 
 从官方安卓 APK `copymanga.release_20261110_3.1.1.apk` 出发、**从零新建**的 Flutter 工程，
 界面按官方客户端复刻，接口层复用 kira 的拷贝漫画 `/api/v3` 逻辑。目标产物是可 sideload 的 iOS 安装包（IPA）。
