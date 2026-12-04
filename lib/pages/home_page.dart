@@ -689,15 +689,41 @@ class _CopyHeader extends StatelessWidget {
           ),
           SizedBox(
             height: 38,
-            child: Row(
-              children: [
-                for (var i = 0; i < tabTitles.length; i++)
-                  _HeaderTab(
-                    title: tabTitles[i],
-                    selected: i == tabIndex,
-                    onTap: () => onTabChanged(i),
-                  ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tabWidth = constraints.maxWidth / tabTitles.length;
+                const barWidth = 22.0;
+                return Stack(
+                  children: [
+                    Row(
+                      children: [
+                        for (var i = 0; i < tabTitles.length; i++)
+                          _HeaderTab(
+                            title: tabTitles[i],
+                            selected: i == tabIndex,
+                            onTap: () => onTabChanged(i),
+                          ),
+                      ],
+                    ),
+                    // 跟手的小白条：切 Tab 时横向滑动过去，而不是直接跳
+                    AnimatedPositioned(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      bottom: 4,
+                      left:
+                          tabWidth * tabIndex + (tabWidth - barWidth) / 2,
+                      child: Container(
+                        width: barWidth,
+                        height: 2.5,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -775,14 +801,8 @@ class _HeaderTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Container(
-              width: 22,
-              height: 2.5,
-              decoration: BoxDecoration(
-                color: selected ? Colors.white : Colors.transparent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+            // 指示条统一由顶栏的滑动指示器绘制，这里只占位
+            const SizedBox(width: 22, height: 2.5),
             const SizedBox(height: 4),
           ],
         ),
